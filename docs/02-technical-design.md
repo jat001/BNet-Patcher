@@ -1,32 +1,27 @@
 # 技术路线与架构
 
-状态：已确认，作为实现设计基线。
+状态：目标架构已确认，迁移尚未实施。2026-12-22 复核后，最终目标改为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，详见 `10-native-winui-reassessment.md`。提交 `2ece858` 的 Frida/Win32 实现及验证记录保留在 `09-native-implementation.md`，不再代表最终交付技术栈。
 
-## 1. 推荐实现栈
+## 1. 目标实现栈
 
-首选：**C++23 + Win32 + frida-core C API**。
+- **x64 C++23 控制器 + x86 C++ Agent 插件**；原生函数拦截库静态链接，优先验证 Microsoft Detours。
+- **WinUI 3 + C++/WinRT + XAML** 状态窗口；必要的托盘和单实例代码继续使用 Win32。
+- 使用未打包、依赖共享 Windows App SDK 1.8 Runtime 的部署，不复制完整 WinUI 运行时到应用目录。
+- 最终移除 frida-core、JavaScript 钩子和脚本生成层，不引入 C#/.NET 应用层。
+- C++ 继续负责 PE 签名、模块基址、架构差异、原生注入、策略和错误诊断。
 
-理由：
-
-- Win32 `Shell_NotifyIcon` 足以实现轻量托盘和简洁状态窗口，无大型 UI 框架依赖。
-- frida-core 官方提供 C API 和 devkit，可复用原型的进程附加、JavaScript 钩子和 RPC 能力。
-- C++ 适合处理 PE 签名、模块基址、架构差异和二进制适配。
-- 便于做原生单实例、开机启动、目录可移植和错误码诊断。
-
-备选：Rust + windows-rs + Frida FFI。优点是内存安全和配置解析，缺点是 Frida 集成与维护成本更高，首版不建议同时引入两项新风险。
-
-不推荐首版使用 C#：Frida .NET 集成、跨架构注入和单文件分发会额外增加复杂度。
+选择原生插件是为了消除约 98.80 MiB 的 Frida 静态基线，同时保留进程内函数包装和安全向量操作。选择 WinUI 3 是为了现代、可调整大小和响应式的界面；两者是独立迁移，必须先验证原生内存引擎再更换 UI。
 
 ## 2. 进程与模块
 
 ```text
-Tray UI / 主消息循环
+WinUI 3 Window / 原生托盘
         |
 Controller / 单实例与生命周期
         |
-Process Watcher ---- Agent Session Manager
+Process Watcher ---- Native Agent Session Manager
         |                    |
-Product Discovery      Frida Session (每 Agent 一个)
+Product Discovery      x86 C++ Plugin（每 Agent 一个）
         |                    |
 Install & Build        Version Adapter / 签名校验
         |                    |
@@ -46,10 +41,12 @@ State Store / Logger / Backup Manager
 - 不接管临时研究 Agent、AgentHelper 或其他产品进程。
 - 发现新 Agent 后先校验哈希和架构，再附加。
 
-### Agent Session Manager
+### Native Agent Session Manager
 
-- 每个 Agent PID 一个会话。
-- 处理脚本加载、消息、卸载、断线和重连。
+- 每个 Agent PID 一个原生会话。
+- 处理 x86 插件提取与校验、跨位数注入、共享内存消息、卸载、看门狗和断线。
+- x64 控制器必须解析远程 x86 模块与导出地址，不能使用本机 x64 `LoadLibraryW` 地址。
+- detach 后等待活动钩子调用归零再卸载；失败时不得强行释放插件代码。
 - Agent 更新或重启后重新计算适配，不复用旧地址。
 
 ### Product Discovery
@@ -220,6 +217,6 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 
 - Agent 没有公开稳定的内部 ABI，版本适配是主要维护成本。
 - Windows/战网完整性级别差异可能导致附加失败。
-- Frida 会话异常必须能恢复，不能让托盘程序随之退出。
+- 原生插件注入、跨位数导出解析、Detours 会话和卸载异常必须能恢复，不能让托盘程序随之退出。
 - 配置对象布局若改变，签名校验必须失败关闭。
 - 语言“显示支持”和 CDN 实际资源可用性仍需逐产品验证。

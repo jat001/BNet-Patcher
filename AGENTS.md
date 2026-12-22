@@ -9,10 +9,11 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 当前状态：
 
 - 设计已确认，可独立完成的核心技术研究已完成。
-- 正式原生实现已开始；只读发现器和开发版托盘已实现，尚未完成真实 Agent 动态验收或正式发布。
-- 正式构建、依赖、测试命令和当前证据边界见 `docs/09-native-implementation.md`。
+- 提交 `2ece858` 保留了只读发现器、Frida/Win32 开发版和现有测试证据。
+- 2026-12-22 已确认后续迁移到 **x64 C++ 控制器 + x86 C++ Agent 插件 + WinUI 3/C++ WinRT**，移除 Frida 和 JavaScript；使用共享 Windows App SDK 1.8 Runtime。迁移尚未实施。
+- 旧实现的构建、依赖、测试命令和证据边界见 `docs/09-native-implementation.md`；新架构、体积实测和迁移顺序见 `docs/10-native-winui-reassessment.md`。
 - `prototype/` 仅用于研究和回归，不是正式交付物，不随正式版分发。
-- 后续实现应先完成只读产品发现器，再实现原生运行时、版本适配层和双层保护。
+- 后续先完成原生内存引擎等价性和安全卸载，再迁移 WinUI 3；不要同时重写内存引擎和 UI，也不要继续扩展 Frida 作为最终路线。
 
 开始修改 Agent 钩子或产品策略前，必须阅读：
 
@@ -22,6 +23,7 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 4. `docs/06-decisions.md`
 5. `docs/07-research-findings.md`
 6. `docs/08-late-attach-research.md`
+7. `docs/10-native-winui-reassessment.md`
 
 `docs/06-decisions.md` 和 `docs/02-technical-design.md` 是实现基线；晚附加、有效输出和语言掩码发生描述差异时，以较新的 `docs/08-late-attach-research.md` 及同步后的技术设计为准。不得自行推翻已确认决策；确需改变时先说明原因并取得用户确认。
 
@@ -95,20 +97,20 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 
 ## 5. 正式技术架构
 
-首选且已确认的技术栈为 **C++23 + Win32 + frida-core C API**。首版不要无必要地改成其他语言或引入大型 UI 框架。
+目标技术栈为 **x64 C++23 控制器 + x86 C++ Agent 插件 + WinUI 3/C++ WinRT/XAML**。原生函数拦截库静态链接，优先验证 Microsoft Detours；最终运行时移除 Frida 和 JavaScript，不使用 C#。状态窗口采用可调整大小的 WinUI 3 响应式布局，必要的托盘代码继续使用 Win32。部署使用共享 Windows App SDK 1.8 Runtime，不做自包含 WinUI；缺少 Runtime 时明确报错，不自动安装或请求 UAC。详见 `docs/10-native-winui-reassessment.md`。
 
 主要模块职责保持分离：
 
-- Tray UI / 主消息循环；
+- WinUI 3 / 原生托盘；
 - Controller / 单实例与生命周期；
 - Process Watcher；
 - Product Discovery；
-- Agent Session Manager；
+- Native Agent Session Manager / x86 C++ 插件；
 - Version Adapter / 签名包；
 - Policy Engine；
 - State Store / Logger / Backup Manager。
 
-正式 Process Watcher 只接管当前 Agent 版本目录中的正式主 Agent，且命令行带 `--session=`。不得接管 AgentHelper、临时研究 Agent 或其他产品进程。每个 Agent PID 使用独立 Frida 会话；Agent 退出、崩溃、更新或重启后释放旧会话和地址并重新适配。
+正式 Process Watcher 只接管当前 Agent 版本目录中的正式主 Agent，且命令行带 `--session=`。不得接管 AgentHelper、临时研究 Agent 或其他产品进程。每个 Agent PID 使用独立原生会话；Agent 退出、崩溃、更新或重启后释放旧会话和地址并重新适配。x64 控制器不得把本机 x64 `LoadLibraryW` 地址用于 x86 Agent；必须解析远程 x86 模块和导出。插件 detach 后必须等待活动调用归零，控制器异常退出也要触发看门狗清理。
 
 默认手动启动，可选“登录 Windows 后启动”；不得安装 Windows 服务。默认不要求管理员权限，高完整性 Agent 导致附加失败时明确报错，不自动弹 UAC。
 
@@ -172,9 +174,10 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 
 - 单击托盘图标打开或聚焦状态窗口，右键打开菜单，不设置双击专属行为或独立气泡面板。
 - 图标只用绿、黄、红、灰表达总体状态；悬浮提示最多为程序名和简短总体状态，不展示多行产品或语言详情。
-- 状态窗口仅展示 Agent、产品分类、保护状态、最近刷新和简短错误，不提供战网已有功能。
+- 状态窗口使用可调整大小、适配 DPI 的 WinUI 3 响应式布局，仅展示 Agent、产品分类、保护状态、最近刷新和简短错误，不提供战网已有功能。
 - `settings.json`、`logs/`、`state/`、`backups/`、`signatures/` 均位于 EXE 所在目录。
 - EXE 目录不可写时明确报错，不静默改用 AppData。
+- 共享 Windows App SDK Runtime 不复制到应用目录，不自动安装；x86 插件若从资源提取，必须放在 EXE 同目录的受控状态目录并校验哈希。
 - 设置包含 schema version，升级迁移前备份；日志脱敏并按大小轮转。
 - 单实例运行；退出时卸载钩子、释放会话，不删除用户已安装语言。
 
@@ -182,13 +185,14 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 
 实施顺序遵循 `docs/05-roadmap.md`：
 
-1. 只读产品发现器；
-2. 原生运行时骨架；
-3. 当前 Agent 9922 版本适配层；
-4. 配置对象层与有效输出层的多产品保护；
-5. 条件允许时进行真实战网验收。
+1. 保留提交 `2ece858` 作为回退点，先在无害测试进程中验证 x64 → x86 原生插件、IPC 和卸载；
+2. 在受控 Agent 9922 中验证原生 Detours 双层保护的等价性、断线和崩溃恢复；
+3. 等价性通过后移除 Frida、JavaScript 和脚本生成层并测量体积；
+4. 再迁移到 C++/WinRT WinUI 3 共享 Runtime，保留原生托盘和只读 CLI；
+5. 完成实际大小、资源、Runtime 缺失和便携目录验收；
+6. 条件允许时进行真实战网验收。
 
-第一阶段不得启用任何修改。新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。正式构建系统为根目录 `CMakeLists.txt` 和 `scripts/build.ps1`，依赖版本、归档哈希及复现命令记录在 `docs/09-native-implementation.md`。
+新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。提交 `2ece858` 的旧构建系统为根目录 `CMakeLists.txt` 和 `scripts/build.ps1`，命令见 `docs/09-native-implementation.md`；后续原生/WinUI 构建配置必须同步更新文档，不能继续把旧 Frida 依赖当作最终要求。
 
 必须区分以下证据：
 
