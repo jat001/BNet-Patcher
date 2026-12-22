@@ -1,1 +1,11 @@
+/build/
 /prototype/
+/.vs/
+/out/
+/settings.json
+/logs/
+/state/
+/backups/
+*.user
+*.suo
+*.pdb

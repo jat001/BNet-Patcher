@@ -1,0 +1,44 @@
+#include "agent_script.hpp"
+
+#include "product.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <stdexcept>
+
+namespace bnp {
+
+std::string buildAgentScript(const AgentAdapter& adapter, const std::vector<ScriptProduct>& products) {
+    nlohmann::json functions = nlohmann::json::object();
+    for (const auto& [name, rva] : adapter.functions) functions[name] = rva;
+    nlohmann::json scriptProducts = nlohmann::json::array();
+    for (const auto& product : products) {
+        scriptProducts.push_back({
+            {"uid", product.uid}, {"product", product.product},
+            {"kind", product.titan ? "titan" : "other"},
+        });
+    }
+    nlohmann::json titan = nlohmann::json::array();
+    for (const auto& locale : titanLocales()) titan.push_back(locale.code);
+    const nlohmann::json config{
+        {"agentVersion", adapter.version},
+        {"architecture", adapter.architecture},
+        {"supportedOffset", adapter.supportedOffset},
+        {"displayOffset", adapter.displayOffset},
+        {"elementSize", adapter.elementSize},
+        {"maskOffset", adapter.maskOffset},
+        {"functions", functions},
+        {"appendRva", adapter.appendRva},
+        {"vectorAssignRva", adapter.vectorAssignRva},
+        {"products", scriptProducts},
+        {"titanLocales", titan},
+    };
+    std::string source = R"BNPJS(@BNP_AGENT_HOOK_SOURCE@)BNPJS";
+    const std::string marker = "/*__BNP_CONFIG__*/ null";
+    const auto position = source.find(marker);
+    if (position == std::string::npos) throw std::runtime_error("Agent script configuration marker missing");
+    source.replace(position, marker.size(), config.dump());
+    return source;
+}
+
+} // namespace bnp

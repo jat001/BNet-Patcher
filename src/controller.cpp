@@ -1,0 +1,427 @@
+#include "controller.hpp"
+
+#include "agent.hpp"
+#include "logger.hpp"
+#include "process.hpp"
+#include "utility.hpp"
+
+#include <frida-core.h>
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <set>
+#include <sstream>
+
+namespace bnp {
+namespace {
+
+nlohmann::json localeJson(const LocaleList& locales) {
+    nlohmann::json result = nlohmann::json::array();
+    for (const auto& locale : locales) result.push_back({{"locale", locale.code}, {"mask", locale.mask}});
+    return result;
+}
+
+std::string policyActionName(PolicyAction action) {
+    switch (action) {
+    case PolicyAction::Patch: return "PATCH";
+    case PolicyAction::SkipGlobal: return "SKIP_GLOBAL";
+    case PolicyAction::SkipReadOnly: return "SKIP_READ_ONLY";
+    case PolicyAction::SkipUnknown: return "SKIP_UNKNOWN";
+    case PolicyAction::Error: return "ERROR";
+    }
+    return "SKIP_UNKNOWN";
+}
+
+std::string targetFingerprint(const std::vector<ScriptProduct>& products) {
+    std::string result;
+    for (const auto& product : products) {
+        result += product.uid + "|" + product.product + "|" + (product.titan ? "titan" : "other") + ";";
+    }
+    return result;
+}
+
+bool needsTarget(const ProductSnapshot& product) {
+    return evaluatePolicy(product).action == PolicyAction::Patch;
+}
+
+} // namespace
+
+Controller::Controller(std::filesystem::path executableDirectory, Settings settings)
+    : executableDirectory_(std::move(executableDirectory)), settings_(std::move(settings)),
+      paused_(!settings_.protectionEnabled) {
+    snapshot_.paused = paused_.load();
+}
+
+Controller::~Controller() { stop(); }
+
+void Controller::start() {
+    if (worker_.joinable()) return;
+    frida_init();
+    worker_ = std::thread(&Controller::run, this);
+}
+
+void Controller::stop() {
+    if (stopping_.exchange(true)) {
+        if (worker_.joinable() && std::this_thread::get_id() != worker_.get_id()) worker_.join();
+        return;
+    }
+    {
+        std::lock_guard lock(snapshotMutex_);
+        snapshot_.exiting = true;
+        snapshot_.overall = OverallStatus::Gray;
+    }
+    if (worker_.joinable() && std::this_thread::get_id() != worker_.get_id()) worker_.join();
+}
+
+void Controller::requestRescan() { rescan_ = true; }
+void Controller::setPaused(bool paused) {
+    paused_ = paused;
+    rescan_ = true;
+}
+bool Controller::paused() const { return paused_.load(); }
+AppSnapshot Controller::snapshot() const {
+    std::lock_guard lock(snapshotMutex_);
+    return snapshot_;
+}
+const std::filesystem::path& Controller::executableDirectory() const { return executableDirectory_; }
+
+void Controller::run() {
+    Logger logger(executableDirectory_ / L"logs", settings_.logMaximumBytes, settings_.logRetainedFiles);
+    ProcessWatcher watcher;
+    AgentSession session;
+    std::vector<ProductSnapshot> discovered;
+    std::map<std::string, std::string> productErrors;
+    std::set<std::string> protectedProducts;
+    std::optional<AgentAdapter> adapter;
+    std::uint32_t adapterPid = 0;
+    std::uint32_t currentPid = 0;
+    std::string currentFingerprint;
+    std::string lastRefresh;
+    std::string agentStatus = "not_running";
+    std::string agentVersion;
+    std::string agentSha;
+    std::string agentError;
+    bool ready = false;
+    auto nextAttempt = std::chrono::steady_clock::time_point::min();
+    auto lastDiscovery = std::chrono::steady_clock::time_point::min();
+    std::string lastLoggedState;
+
+    auto drainEvents = [&]() {
+        std::vector<AgentEvent> events;
+        {
+            std::lock_guard lock(eventMutex_);
+            events.swap(pendingEvents_);
+        }
+        bool fatalScriptError = false;
+        for (const auto& event : events) {
+            switch (event.type) {
+            case AgentEventType::Ready:
+                ready = true;
+                agentStatus = "attached";
+                logger.log("agent_attached", {{"pid", currentPid}, {"agent_version", agentVersion}});
+                break;
+            case AgentEventType::Protected:
+                protectedProducts.insert(event.uid);
+                productErrors.erase(event.uid);
+                lastRefresh = utcNow();
+                logger.log("product_protected", {{"uid", event.uid}, {"layer", event.layer},
+                    {"locales", localeJson(event.locales)}, {"unchanged", event.unchanged}});
+                break;
+            case AgentEventType::ProductError:
+                productErrors[event.uid] = event.code.empty() ? "product_hook_failed" : event.code;
+                protectedProducts.erase(event.uid);
+                logger.log("product_hook_error", {{"uid", event.uid}, {"layer", event.layer}, {"code", event.code}});
+                break;
+            case AgentEventType::Detached:
+                agentError = event.code.empty() ? "agent_session_detached" : event.code;
+                agentStatus = "error";
+                ready = false;
+                protectedProducts.clear();
+                fatalScriptError = true;
+                nextAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+                logger.log("agent_session_detached", {{"pid", currentPid}});
+                break;
+            case AgentEventType::ScriptError:
+                agentError = event.code.empty() ? "agent_script_error" : event.code;
+                agentStatus = "error";
+                ready = false;
+                fatalScriptError = true;
+                nextAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                logger.log("agent_script_error", {{"code", agentError}});
+                break;
+            }
+        }
+        if (fatalScriptError) session.stop();
+    };
+
+    logger.log("controller_started", {{"protection_enabled", settings_.protectionEnabled}});
+    while (!stopping_.load()) {
+        const auto now = std::chrono::steady_clock::now();
+        drainEvents();
+        const bool forceDiscovery = rescan_.exchange(false);
+        if (forceDiscovery || now - lastDiscovery >= std::chrono::seconds(10)) {
+            discovered = discoverProducts(settings_.productDatabase, settings_.configurationCache);
+            lastDiscovery = now;
+            logger.log("products_discovered", {{"count", discovered.size()}});
+        }
+        std::vector<ScriptProduct> targets;
+        for (const auto& product : discovered) {
+            const auto decision = evaluatePolicy(product);
+            if (decision.action == PolicyAction::Patch) {
+                targets.push_back({product.uid, product.product, product.kind == ProductKind::Titan});
+            }
+        }
+        const auto fingerprint = targetFingerprint(targets);
+        auto scan = watcher.scan();
+        if (!scan.error.empty() && scan.agents.empty()) {
+            if (session.active()) session.stop();
+            ready = false;
+            protectedProducts.clear();
+            agentStatus = paused_.load() ? "paused" : "error";
+            agentError = scan.error;
+        }
+
+        if (scan.agents.empty()) {
+            if (session.active()) session.stop();
+            if (currentPid != 0) {
+                logger.log("agent_not_running", {{"pid", currentPid}});
+                lastRefresh.clear();
+            }
+            currentPid = 0;
+            adapterPid = 0;
+            adapter.reset();
+            ready = false;
+            protectedProducts.clear();
+            productErrors.clear();
+            currentFingerprint.clear();
+            if (!paused_.load()) {
+                agentStatus = scan.error.empty() ? "not_running" : "error";
+                if (scan.error.empty()) agentError.clear();
+            } else {
+                agentStatus = "paused";
+            }
+            agentVersion.clear();
+            agentSha.clear();
+        } else {
+            const auto& process = scan.agents.front();
+            if (currentPid != process.pid) {
+                session.stop();
+                currentPid = process.pid;
+                adapterPid = 0;
+                adapter.reset();
+                ready = false;
+                protectedProducts.clear();
+                productErrors.clear();
+                currentFingerprint.clear();
+                lastRefresh.clear();
+                agentError.clear();
+                nextAttempt = std::chrono::steady_clock::time_point::min();
+            }
+            if (paused_.load()) {
+                session.stop();
+                ready = false;
+                protectedProducts.clear();
+                agentStatus = "paused";
+                agentError = "protection_paused_warning";
+            } else if (targets.empty()) {
+                session.stop();
+                ready = false;
+                agentStatus = "not_required";
+                agentError.clear();
+            } else {
+                if (adapterPid != process.pid) {
+                    auto verified = verifyAgentAdapter(process.path, executableDirectory_ / L"signatures");
+                    agentSha = verified.sha256;
+                    if (verified.adapter) {
+                        adapter = std::move(verified.adapter);
+                        adapterPid = process.pid;
+                        agentVersion = adapter->version;
+                        agentError.clear();
+                    } else {
+                        adapter.reset();
+                        adapterPid = process.pid;
+                        agentVersion = process.build;
+                        agentStatus = "unsupported";
+                        agentError = verified.error;
+                        ready = false;
+                        session.stop();
+                        logger.log("agent_unsupported", {{"pid", process.pid},
+                            {"agent_version", process.build}, {"sha256", verified.sha256}, {"code", verified.error}});
+                    }
+                }
+                if (adapter && currentFingerprint != fingerprint) {
+                    session.stop();
+                    ready = false;
+                    protectedProducts.clear();
+                    productErrors.clear();
+                    currentFingerprint = fingerprint;
+                    nextAttempt = std::chrono::steady_clock::time_point::min();
+                }
+                if (adapter && !session.active() && now >= nextAttempt) {
+                    agentStatus = "attaching";
+                    agentError.clear();
+                    std::string error;
+                    const bool started = session.start(process.pid, *adapter, targets,
+                        [this](const AgentEvent& event) {
+                            std::lock_guard lock(eventMutex_);
+                            pendingEvents_.push_back(event);
+                        }, error);
+                    if (!started) {
+                        agentStatus = error.find("mismatch") != std::string::npos ? "unsupported" : "error";
+                        agentError = error;
+                        ready = false;
+                        protectedProducts.clear();
+                        nextAttempt = now + std::chrono::seconds(30);
+                        logger.log("agent_attach_error", {{"pid", process.pid}, {"code", error}});
+                    } else {
+                        agentStatus = "attached";
+                        agentVersion = adapter->version;
+                    }
+                } else if (adapter && session.active() && !ready) {
+                    agentStatus = "attached";
+                } else if (!adapter && agentStatus != "unsupported") {
+                    agentStatus = "unsupported";
+                }
+            }
+        }
+        drainEvents();
+
+        AppSnapshot next;
+        next.agentStatus = agentStatus;
+        next.agentVersion = agentVersion;
+        next.agentSha256 = agentSha;
+        next.agentPid = currentPid;
+        next.lastRefresh = lastRefresh;
+        next.error = agentError;
+        next.paused = paused_.load();
+        next.exiting = stopping_.load();
+        bool red = false;
+        bool yellow = false;
+        for (const auto& product : discovered) {
+            const auto decision = evaluatePolicy(product);
+            ProductRuntimeStatus status;
+            status.product = product;
+            status.target = decision.target;
+            switch (decision.action) {
+            case PolicyAction::SkipGlobal:
+                status.status = "skipped_global";
+                break;
+            case PolicyAction::SkipReadOnly:
+                status.status = "read_only";
+                break;
+            case PolicyAction::SkipUnknown:
+                status.status = "skipped_unknown";
+                status.error = product.diagnostic.empty() ? decision.reason : product.diagnostic;
+                yellow = true;
+                break;
+            case PolicyAction::Error:
+                status.status = "error";
+                status.error = decision.reason;
+                red = true;
+                break;
+            case PolicyAction::Patch:
+                if (next.paused) {
+                    status.status = "paused";
+                } else if (productErrors.contains(product.uid)) {
+                    status.status = "error";
+                    status.error = productErrors[product.uid];
+                    red = true;
+                } else if (protectedProducts.contains(product.uid)) {
+                    status.status = "protected";
+                } else if (agentStatus == "unsupported" || agentStatus == "error") {
+                    status.status = "unprotected";
+                    status.error = agentError;
+                    red = true;
+                } else if (ready && session.active()) {
+                    status.status = "waiting";
+                    yellow = true;
+                } else {
+                    status.status = "pending_agent";
+                    yellow = true;
+                }
+                break;
+            }
+            next.products.push_back(std::move(status));
+        }
+        if (!next.paused && (agentStatus == "unsupported" || agentStatus == "error")) red = true;
+        if (agentStatus == "attaching") yellow = true;
+        if (next.paused || next.exiting) next.overall = OverallStatus::Gray;
+        else if (red) next.overall = OverallStatus::Red;
+        else if (yellow) next.overall = OverallStatus::Yellow;
+        else next.overall = OverallStatus::Green;
+        {
+            std::lock_guard lock(snapshotMutex_);
+            snapshot_ = next;
+        }
+
+        nlohmann::json state{
+            {"schema_version", 1}, {"updated", utcNow()}, {"paused", next.paused},
+            {"overall", overallStatusName(next.overall)},
+            {"agent", {{"status", next.agentStatus}, {"version", next.agentVersion},
+                {"pid", next.agentPid}, {"sha256", next.agentSha256}}},
+            {"last_successful_refresh", next.lastRefresh}, {"error", next.error},
+            {"products", nlohmann::json::array()},
+        };
+        std::string stateSignature = next.agentStatus + next.error;
+        for (const auto& item : next.products) {
+            auto product = productDiagnosticJson(item.product);
+            product["status"] = item.status;
+            product["error"] = item.error;
+            product["target_locales"] = localeJson(item.target);
+            state["products"].push_back(std::move(product));
+            stateSignature += item.product.uid + item.status + item.error;
+        }
+        writeTextAtomic(executableDirectory_ / L"state" / L"state.json", state.dump(2) + "\n");
+        if (stateSignature != lastLoggedState) {
+            logger.log("state_changed", {{"agent_status", next.agentStatus}, {"overall", overallStatusName(next.overall)}});
+            lastLoggedState = std::move(stateSignature);
+        }
+
+        for (unsigned elapsed = 0; elapsed < settings_.scanIntervalMs && !stopping_.load() && !rescan_.load(); elapsed += 100) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    session.stop();
+    logger.log("controller_stopped");
+}
+
+nlohmann::json productDiagnosticJson(const ProductSnapshot& product) {
+    return {
+        {"uid", product.uid}, {"product", product.product},
+        {"display_name", productDisplayName(product.kind, product.product)},
+        {"kind", productKindName(product.kind)}, {"region", regionName(product.region)},
+        {"version", product.version}, {"build_key", product.buildKey},
+        {"product_config", product.configHash}, {"installed_locales", localeJson(product.installed)},
+        {"supported_locales", localeJson(product.supported)},
+        {"display_locales", localeJson(product.display)},
+        {"effective_display_locales", localeJson(product.effectiveDisplay)},
+        {"cn_extra_tags", product.cnExtraTags}, {"diagnostic", product.diagnostic},
+    };
+}
+
+nlohmann::json readOnlyScan(const Settings& settings) {
+    const auto products = discoverProducts(settings.productDatabase, settings.configurationCache);
+    nlohmann::json result{{"read_only", true}, {"products", nlohmann::json::array()}};
+    for (const auto& product : products) {
+        auto item = productDiagnosticJson(product);
+        const auto decision = evaluatePolicy(product);
+        item["policy"] = policyActionName(decision.action);
+        item["policy_reason"] = decision.reason;
+        item["target_locales"] = localeJson(decision.target);
+        result["products"].push_back(std::move(item));
+    }
+    return result;
+}
+
+std::string overallStatusName(OverallStatus status) {
+    switch (status) {
+    case OverallStatus::Green: return "green";
+    case OverallStatus::Yellow: return "yellow";
+    case OverallStatus::Red: return "red";
+    case OverallStatus::Gray: return "gray";
+    }
+    return "gray";
+}
+
+} // namespace bnp
