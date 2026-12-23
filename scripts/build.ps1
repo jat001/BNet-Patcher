@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
     [switch]$SkipTests
@@ -50,6 +50,20 @@ $vcVersionDir = Get-ChildItem $vcRoot -Directory |
 $platformToolsetDir = Join-Path $vcVersionDir.FullName 'Platforms\x64\PlatformToolsets'
 $platformToolset = (Get-ChildItem $platformToolsetDir -Directory | Select-Object -First 1).Name
 if (-not $platformToolset) { throw 'Could not determine MSVC PlatformToolset directory.' }
+
+$xamlPattern = Join-Path $installation.FullName 'MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets'
+$xamlTargets = @(Get-ChildItem -Path $xamlPattern -ErrorAction SilentlyContinue)
+$storePropsPath = Join-Path $vcVersionDir.FullName 'Application Type\Windows Store\10.0\Default.props'
+if (-not $xamlTargets -or -not (Test-Path $storePropsPath)) {
+    $message = @"
+缺少微软官方 MSBuild C++ XAML targets（Microsoft.Windows.UI.Xaml.CPP.Targets / Application Type Windows Store props）。
+请打开 Visual Studio Installer -> 当前 Visual Studio 右侧“修改” -> “单个组件”页（不要切到“工作负荷”页），
+在搜索框输入 WinUI 或左侧选择类别“开发活动”，勾选唯一一项：.NET WinUI 应用开发工具
+（组件 ID：Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp），然后点击“修改”完成安装。
+安装完成后重新运行本脚本。本项目仅使用微软官方 XAML 构建编排，已删除自写 NativeXaml.targets 且不会回退。
+"@
+    throw $message
+}
 
 $build = Join-Path $root 'build\native'
 & $cmake -S $root -B $build -G Ninja `

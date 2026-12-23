@@ -181,6 +181,8 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 - 状态窗口为 WinUI 3 `Window`（`ui/MainWindow.xaml`），窗口更新通过 UI 线程 `DispatcherTimer` 读取 `Controller::snapshot()`，Controller 工作线程不得直接操作 XAML 控件。
 - 托盘隐藏消息窗口必须是隐藏普通顶层窗口（`WS_EX_TOOLWINDOW`、无 `WS_VISIBLE`、父窗口 `nullptr`），**不要改回 `HWND_MESSAGE`**：WinUI 消息泵不会把 `PostMessage` 投递的托盘回调和菜单命令分发给消息专用窗口（已实测验证）。
 - 不要重新开启 NuGet 包自带的 `WindowsAppSdkBootstrapInitialize` / `AutoInitialize` 自动初始化；必须保留 `src/main.cpp` 在 CLI 和单实例之后显式调用 `MddBootstrapInitialize2`（`options=None`），缺少共享 Runtime 时不得自动安装或请求 UAC。
+- XAML 构建只用微软官方 MSBuild C++ XAML targets：官方 `ApplicationType=Windows Store` + `AppContainerApplication=false` + `WindowsPackageType=None` + `DesktopCompatible=true` 属性链让官方 VC props 自动导入 `Microsoft.Windows.UI.Xaml.CPP.Targets`。**禁止恢复自写 `ui/NativeXaml.targets` 或任何手写 XAML 挂接/包装 `.cpp` 生成编排**，也不要让程序或构建脚本擅自修改用户的 VS 安装。缺官方 targets 时只提示用户在 VS Installer“单个组件”勾选 `.NET WinUI 应用开发工具`（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`）。维护组件清单答案时注意 `isUiGroup=True` 是安装器分组节点，不在“单个组件”页显示为勾选项（见 `docs/12-winui-migration.md` 3.1 节）。
+- 状态窗口“产品”和“类型”列使用 `src/product.cpp` 中已核对战网官方 `strings['zhCN']` 的中文译名；不要改回英文 `Retail`/`Classic` 或自造“永久服”“周年纪念服”等括号名。
 - `settings.json`、`logs/`、`state/`、`backups/`、`signatures/` 均位于 EXE 所在目录。
 - EXE 目录不可写时明确报错，不静默改用 AppData。
 - 共享 Windows App SDK Runtime 不复制到应用目录，不自动安装；x86 插件若从资源提取，必须放在 EXE 同目录的受控状态目录并校验哈希。

@@ -19,7 +19,13 @@ BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘�
 
 ## 从源码构建开发版
 
-需要安装 MSVC C++ 工具集（本机为 Visual Studio 18 `v145`）和 Windows 10/11 SDK（`10.0.22000.0` 及以上），首次构建需要访问 NuGet 还原构建依赖：
+需要安装 MSVC C++ 工具集（本机为 Visual Studio 18 `v145`）和 Windows 10/11 SDK（`10.0.22000.0` 及以上），首次构建需要访问 NuGet 还原构建依赖。
+
+此外，本项目只使用**微软官方 MSBuild C++ XAML targets**（不提供自写编排或回退），因此需要在 Visual Studio Installer → 当前实例“修改” → **“单个组件”**页（不要切到“工作负荷”页）中补充勾选唯一一项（无需重复勾选已装项）：
+
+- **`.NET WinUI 应用开发工具`**（组件 ID：`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`，类别“开发活动”）。它的自动依赖由安装器自行带上；微软官方的 `MSIX Packaging Tools` 等组标题不属于“单个组件”可勾选项，不用寻找。
+
+安装该组件后执行：
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release
@@ -32,6 +38,7 @@ BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘�
 ## 支持范围与语言规则
 
 - 目标是同时支持多个 WoW 中国客户端，并根据每个产品分别应用语言策略。
+- 各版本在界面与 JSON 中使用战网官方 `zhCN` 中文名称（`魔兽世界`、`魔兽世界（经典怀旧服）`、`旧世经典服务器`、`“燃烧的远征”周年纪念`、`泰坦重铸`、`《魔兽世界》：“无限”`、`公开测试服`、`Beta测试`）。
 - 全球版客户端直接跳过；PTR/Beta 仅显示只读状态，绝不修改。
 - 其他中国 WoW 产品恢复各自官方的完整语言集合，不统一套用 Titan 列表。
 - 未适配的 Agent 版本会显示“不受支持”，不会尝试猜测性修改，也不会阻止 Agent 正常更新。

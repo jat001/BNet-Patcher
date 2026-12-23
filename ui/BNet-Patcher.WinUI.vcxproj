@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <ItemGroup>
+  <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Release|x64">
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
@@ -11,9 +11,38 @@
     </ProjectConfiguration>
   </ItemGroup>
 
+  <!--
+    Official WinUI 3 C++ unpackaged desktop project model:
+    ApplicationType=Windows Store with AppContainerApplication=false and WindowsPackageType=None
+    makes Microsoft's own VC props (Microsoft.Cpp.AppContainerApplication.props) set TargetPlatformIdentifier=UAP
+    and _CppCommonExtensionTargets to Microsoft's official
+    $(MSBuildExtensionsPath)\Microsoft\WindowsXaml\v$(VisualStudioVersion)\Microsoft.Windows.UI.Xaml.Cpp.targets,
+    which Microsoft.CppCommon.targets imports into the standard native build pipeline.
+    Those official VS files come from checking '.NET WinUI 应用开发工具' in VS Installer > Modify > Individual components.
+    No custom XAML orchestration targets are used.
+  -->
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{B7C4A2E1-6F3D-4C8A-9E5B-2D1F0A8C7E64}</ProjectGuid>
+    <RootNamespace>BNetPatcher</RootNamespace>
+    <TargetName>BNet-Patcher</TargetName>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
+    <ApplicationType>Windows Store</ApplicationType>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <AppContainerApplication>false</AppContainerApplication>
+    <AppxPackage>false</AppxPackage>
+    <WindowsPackageType>None</WindowsPackageType>
+    <DesktopCompatible>true</DesktopCompatible>
+    <MinimalCoreWin>false</MinimalCoreWin>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
+  </PropertyGroup>
+
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
 
-  <!-- Properties below must be set before Microsoft.Cpp.props because NuGet targets evaluate some conditions at import time. -->
   <PropertyGroup Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
@@ -21,25 +50,17 @@
     <CharacterSet>Unicode</CharacterSet>
     <PlatformToolset Condition="'$(PlatformToolset)' == ''">v145</PlatformToolset>
     <WholeProgramOptimization>false</WholeProgramOptimization>
-    <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppContainer>false</WindowsAppContainer>
-    <AppContainerApplication>false</AppContainerApplication>
-    <EnableWin32Codegen>true</EnableWin32Codegen>
+    <OutputType>WinExe</OutputType>
     <ManagedAssembly>false</ManagedAssembly>
     <DefaultLanguageSourceExtension>.cpp</DefaultLanguageSourceExtension>
-    <OutputType>winexe</OutputType>
-    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
   </PropertyGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
 
   <PropertyGroup>
-    <TargetName>BNet-Patcher</TargetName>
-    <RootNamespace>BNetPatcher</RootNamespace>
     <OutDir Condition="'$(BnpOutDir)' != ''">$(BnpOutDir)</OutDir>
     <IntDir Condition="'$(BnpIntDir)' != ''">$(BnpIntDir)</IntDir>
     <GeneratedFilesDir>$(IntDir)Generated Files\</GeneratedFilesDir>
-    <XamlGeneratedOutputPath>$(GeneratedFilesDir)</XamlGeneratedOutputPath>
 
     <!-- Explicit Bootstrapper control: no auto-initialize, no debug break, no fail-fast, no store/install UI. -->
     <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
@@ -50,13 +71,14 @@
 
     <NuGetLockFilePath>$(MSBuildProjectDirectory)\packages.lock.json</NuGetLockFilePath>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <BnpUiDir>$(MSBuildProjectDirectory)</BnpUiDir>
+    <BnpUiDir Condition="'$(BnpUiDir)' == ''">$(MSBuildProjectDirectory)</BnpUiDir>
   </PropertyGroup>
 
   <ItemDefinitionGroup>
     <ClCompile>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
       <WholeProgramOptimization>false</WholeProgramOptimization>
       <LanguageStandard>stdcpp23</LanguageStandard>
       <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
@@ -65,10 +87,14 @@
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>NOMINMAX;UNICODE;_UNICODE;DISABLE_XAML_GENERATED_MAIN;_VSDESIGNER_DONT_LOAD_AS_DLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(BnpUiDir);$(BnpSourceDir);$(BnpJsonIncludeDir);$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(BnpUiDir);$(BnpSourceDir);$(BnpJsonIncludeDir);$(MSBuildProjectDirectory);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <!-- Desktop unpackaged EXE: AppContainerApplication.props otherwise defaults Link.AppContainer to true. -->
+      <AppContainer>false</AppContainer>
+      <EnableUAC>true</EnableUAC>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
       <EnableCOMDATFolding Condition="'$(Configuration)'=='Release'">true</EnableCOMDATFolding>
       <OptimizeReferences Condition="'$(Configuration)'=='Release'">true</OptimizeReferences>
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
@@ -85,13 +111,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ApplicationDefinition Include="App.xaml">
-      <Generator>MSBuild:Compile</Generator>
-    </ApplicationDefinition>
-    <Page Include="MainWindow.xaml">
-      <Generator>MSBuild:Compile</Generator>
-    </Page>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="MainWindow.xaml" />
     <Midl Include="MainWindow.idl" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -114,12 +139,20 @@
     <ClCompile Include="$(BnpSourceDir)\startup.cpp" />
   </ItemGroup>
 
+  <!-- DependentUpon is required by the official XAML compiler to build its class-to-header map. -->
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="App.xaml.h" />
-    <ClInclude Include="MainWindow.xaml.h" />
+    <ClInclude Include="App.xaml.h">
+      <DependentUpon>App.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="MainWindow.xaml.h">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </ClInclude>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Manifest Include="app.manifest" />
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <Import Project="$(ProjectDir)NativeXaml.targets" />
 </Project>

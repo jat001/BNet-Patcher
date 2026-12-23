@@ -37,6 +37,24 @@ x86 agent-hook-x86.dll（同目录原生插件，未改动）
 - 窗口按钮固定为 4 个：重新扫描、暂停/恢复保护（暂停前弹确认）、打开日志目录、登录启动开关。由 UI Automation 验证按钮 AutomationId 集合恰好为 `LogsButton, PauseButton, RescanButton, StartupButton`，无语言安装、语言选择或更新按钮。
 - 暂停时底部明确提示“后续战网更新可能重新应用官方语言限制”；正常时说明语言安装、移除及文本/语音选择由战网管理，全球版和 PTR/Beta 不被修改。
 - 图标只用绿、黄、红、灰表达总体状态；提示文字为单行 `BNet-Patcher - <简短状态>`；不展示多行产品信息或气泡面板。
+
+#### 产品显示名与类型列（官方中文译名）
+
+`src/product.cpp` 的 `productDisplayName` / `productKindName` 不再使用自造括号名（如“永久服”“周年纪念服”）或英文 `Retail`/`WoW PTR`，全部逐字取自战网官方产品目录缓存的 `strings['zhCN']`（`world_of_warcraft` 碎片以及 `default` 碎片）：
+
+| 内部类别 | 产品列（官方 zhCN 来源键） | 类型列（官方 zhCN 来源键） |
+|---|---|---|
+| `Retail` (`wow`) | `魔兽世界`（`WOW_NAME`） | `正式`（`default#CATEGORIES_LIVE_NAME`） |
+| `Classic` (`wow_classic`) | `魔兽世界（经典怀旧服）`（`WOW_CLASSIC_NAME`） | `经典怀旧服`（`TYPES_WOW_CLASSIC`） |
+| `Era` (`wow_classic_era`) | `旧世经典服务器`（`WOW_HUB_PLAY_SELECTOR_DISPLAY_NAME_CLASSIC_ERA`） | `经典怀旧服`（`TYPES_WOW_CLASSIC`） |
+| `Anniversary` (`wow_classic_anniversary`) | `“燃烧的远征”周年纪念`（`WOW_CLASSIC_BC_ANNIVERSARY_NAME`） | `经典怀旧服`（`TYPES_WOW_CLASSIC`） |
+| `Titan` (`wow_classic_titan`) | `泰坦重铸`（`WOW_CLASSIC_TITAN_DISPLAY_NAME`） | `经典怀旧服`（`TYPES_WOW_CLASSIC`） |
+| `Forever` (`wowf`) | `《魔兽世界》：“无限”`（`WOW_FOREVER_NAME`） | `“无限”`（`WOW_HUB_TAB_TITLE_FOREVER`） |
+| `PTR` (`wow_ptr` 等) | `公开测试服`（`WOW_PTR_VERSION_TYPE_NAME`） | `公开测试服`（`WOW_PTR_VERSION_TYPE_NAME`） |
+| `Beta` (`wow_beta` 等) | `Beta测试`（`default#TYPES_BETA_NAME`） | `Beta测试`（`default#TYPES_BETA_NAME`） |
+| `Unknown` | 原始 product 字符串或 `未知 WoW 产品` | `未知`（`default#CATEGORIES_UNKNOWN_NAME`） |
+
+说明：`wow_classic` 在战网当前版本选择器中显示的是随阶段变化的资料片名（`WOW_MOP_NAME_FULL` = `“熊猫人之谜”`），为避免资料片阶段推进后硬编码名称过期，产品列采用官方稳定的 Classic 产品名 `WOW_CLASSIC_NAME`，类型列同为官方 `经典怀旧服`；周年服当前处于“燃烧的远征”阶段，采用其官方当前 `name`（官方推进周年服阶段后如需同步更新字符串需随程序更新修改，并在更新时重新核对官方 `zhCN`）。战网官方目录中 `wowf` 的中文名确实是 `《魔兽世界》：“无限”`，不是“永久服”；`正式服` 一词未出现在官方 `zhCN` 字符串中，因此也不自造该词。
 - 正常启动后窗口先隐藏到托盘（与原开发版一致）：单击托盘图标显示并聚焦，关闭窗口（标题栏关闭或外部 `WM_CLOSE`）只隐藏不退出，第二实例启动唤醒并聚焦已有窗口，右键菜单“退出”或命令 `ID_TRAY_EXIT (1007)` 停止控制器、detach 钩子、移除托盘图标并退出进程（退出码 0）。
 - 开机启动仍默认手动，只有用户在菜单或按钮中开启才写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，不会请求 UAC。
 
@@ -54,7 +72,7 @@ x86 agent-hook-x86.dll（同目录原生插件，未改动）
 
 传递锁定依赖：`Microsoft.WindowsAppSDK.Base 1.8.250831001`、`Microsoft.WindowsAppSDK.InteractiveExperiences 1.8.250906004`、`Microsoft.Windows.SDK.BuildTools 10.0.26100.4654`、`Microsoft.Windows.SDK.BuildTools.MSIX 1.7.20250829.1`、`Microsoft.Web.WebView2 1.0.3179.45`。
 
-WebView2 只是 WinUI NuGet 的传递构建依赖：界面未使用 WebView2，构建中过滤了 `ReferenceCopyLocalPaths`，并在 `OutDir` 删除可能残留的副本，因此应用目录**不包含** `WebView2Loader.dll` 或 `Microsoft.Web.WebView2.Core.dll`。
+WebView2 只是 WinUI NuGet 的传递构建依赖：界面未使用 WebView2。`Microsoft.UI.Xaml.winmd` 的接口元数据包含 `IWebView2` 类型签名，因此 C++/WinRT 元数据投影需要 WebView2 的 `.winmd` 作为编译期引用（WebView2 targets 在 WinUI 场景下默认提供）；这不会给 EXE 带来运行时 WebView2 依赖。`StageWinUiApp.cmake` 严格按允许列表复制运行时文件，`app/` 中**不包含** `WebView2Loader.dll` 或 `Microsoft.Web.WebView2.Core.dll`/`winmd`，`dumpbin /dependents` 实测 EXE 也不导入 `WebView2Loader.dll`。`winui-bin/` 作为 MSBuild 原始输出目录可能带有 NuGet 复制到本地的 WebView2 中间副本与 `.pdb`/`.winmd`，这些都不会进入 `app/`。
 
 ### 2.1 显式初始化、不用自动初始化器
 
@@ -86,32 +104,50 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 本机已安装的 `Microsoft.WindowsAppRuntime.1.8` 包版本包括 `8000.806.2252.0`、`8000.836.2153.0`、`8000.921.1539.0`、`8000.946.1701.0`、`8000.994.2142.0`（x64），全部满足最低版本 `8000.616.304.0`。Bootstrapper 会选择兼容的最新 1.8 包。
 
-## 3. 构建系统：CMake/Ninja + 官方 MSBuild XAML 任务
+## 3. 构建系统：CMake/Ninja + 微软官方 MSBuild C++ XAML targets
 
-本机 Visual Studio 18 安装了 MSVC `v145`、SDK `10.0.28000.0`、MIDLRT、`cppwinrt` 和 NuGet 还原支持，但**没有安装 VS 的 UWP/C++ XAML 工作负载 targets**（`Microsoft.Windows.UI.Xaml.Cpp.Targets` 不存在）。
+本项目**只使用微软官方 MSBuild C++ XAML targets** 和 VC/MSBuild 原生构建流水线，**不再提供也不允许回退到自写 XAML 编排**。原先的 `ui/NativeXaml.targets`（及其中 `BnpXamlPass1/2`、`BnpXamlResources`、手写包装 `.cpp` 生成逻辑）已经彻底删除：`.vcxproj` 不再 `<Import>` 它，`CMakeLists.txt` 也不再依赖它，仓库中没有任何替代性的 XAML 编排 `.targets` 文件。
 
-WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1/2` 目标定义；`interop.targets` 注释也明确说明 `PrepareResourcesDependsOn` 只服务托管构建，原生 C++ 依靠 VS 的 UWP C++ XAML targets 挂接。因此项目提供了小型、纯 MSBuild 的编排文件 `ui/NativeXaml.targets`（约 100 行，声明式 MSBuild XML，不是运行时代码）：
+### 3.1 VS 必需组件（只列“单个组件”最小勾选清单）
 
-1. `ResolveReferences` 与 `ComputeReferenceCLInput` 填充 `ReferencePath` 和 `WinMDReferenceToCompile`（否则 XAML 编译器报 `WMC1007` 或 `FoundationContract` 无法解析）；
-2. 原生 `_Midl` 先运行：CppWinRT 的 `BeforeMidlCompileTargets` / `ComputeMidlInputsTargets` 写入并加入 `XamlMetaDataProvider.idl`，`AfterMidlTargets` 运行 `mdmerge` 并把合并后的项目 `.winmd` 复制到 `OutDir`；
-3. `BnpXamlPass1` 执行官方 `MarkupCompilePass1`，产出 `*.xaml.g.h` 与 `XamlTypeInfo.Impl.g.cpp`；
-4. `BnpXamlPass2` 执行官方 `MarkupCompilePass2`（`XamlLanguage=CppWinRT`、`EnableWin32Codegen=true`、`ManagedAssembly=false` 在 `Microsoft.Cpp.props` **之前**设置，使 `XamlFeatureControlFlags` 静态求值包含 Win32 codegen），产出 `*.xaml.g.hpp` 和 `XamlTypeInfo.g.cpp`；
-5. `GetPriIndexName` 设 `PriIndexName` 为空，使生成 URI 为根相对的 `ms-appx:///App.xaml` 和 `ms-appx:///MainWindow.xaml`（而不是 `ms-appx:///BNetPatcher/...`）；
-6. 为每个页面生成 3 行包装 `.cpp`（`pch.h` → 对应 `.xaml.h` → `.xaml.g.hpp`），并为 `XamlTypeInfo.g.cpp`、`XamlTypeInfo.Impl.g.cpp` 各生成包含全部 `.xaml.h` 的独立包装 `.cpp`（满足生成代码 `static_assert` 的“先包含实现头”要求）。包装项使用普通 `ClCompile` 元数据（**不**设置 `CompilerIteration=XamlGenerated`，因为 VC 的 `ComputeCLOutputs` 和正常 `CL` 分支会忽略该迭代标记）并设独立 `ObjectFileName` 目录（避免覆盖用户 `App.xaml.obj`）；
-7. 编译宏 `DISABLE_XAML_GENERATED_MAIN` 和 `_VSDESIGNER_DONT_LOAD_AS_DLL` 关闭 XAML 编译器自带的 `wWinMain` 与 VS 设计器 DLL 导出，由项目自己的 `wWinMain` 管理生命周期；
-8. `CopyGeneratedXaml` 把松散 `.xbf` 复制到 `OutDir`；XAML 编译器同时生成 `<TargetName>.pri`（即 `BNet-Patcher.pri`），无需外部 `makepri` 步骤；
-9. 链接时链接 CMake 产出的 `bnp_core.lib`（`/MT`），MSBuild 项目关闭 `WholeProgramOptimization` 并使用相同静态运行库，PCH 仅用于 `ui/` 下的 UI `.cpp`，`src/` 下的引擎文件保持原样且 `PrecompiledHeader=NotUsing`。
+微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供；`Microsoft.VCLibs.Desktop` Extension SDK 的 `SDKManifest.xml` 由闭包内的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 提供（WebView2 在 `TargetPlatformIdentifier=UAP` 下会声明对该 Extension SDK 的引用，因此必须存在）。
 
-### 3.1 CMake 统一入口
+按当前机器已安装包集合（`_Instances\<id>\state.packages.json` 与 `Packages\` 目录一致）和通道目录 `catalog.json` 的非 Optional 依赖闭包计算，并且核对 VS Installer 自身 UI 源码（反编译 `setup.exe` 中 `IndividualComponentsPageViewModel.GenerateComponentVMs` 调用 `component.IsVisible(includeGroups: false)`，即 `!IsRequired && Applicability.IsApplicable && !IsUIGroup`，且 `product.Components` 只包含 `type='Component'` 包）：
 
-- 仍执行 `& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。
-- `build.ps1` 从同一 Visual Studio 安装定位 `MSBuild.exe` 与 `Platforms\x64\PlatformToolsets`（本机解析为 `v145`），传给 CMake。
+- **最小补充只需勾选 1 个“单个组件”**：
+  - **名称**：`.NET WinUI 应用开发工具`（`zh-cn` 精确标题；类别 `开发活动`）
+  - **组件 ID**：`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`
+  - 当前机器未安装；`isUiGroup` 未设置（不是分组标题，在“单个组件”页可直接勾选）。
+  - 增量安装：约 207 个包，下载量约 **1,781.8 MiB（约 1.87 GB）**。闭包内包含 `Windows.Build` VSIX、`Base.UWP`/`X64.UWP`/`X86.UWP` 和 CRT AppX MSI，官方构建所需文件齐全。
+  - 安装器会自动带出它的非 Optional 依赖组件（如 `MSBuild`、`NuGet 包管理器`、`C# 和 Visual Basic Roslyn 编译器`、`C# 和 Visual Basic`、`ClickOnce 发布`、`.NET Framework 4.8 SDK`、`.NET Framework 4.7.2 目标包`、`文本模板转换`、`托管桌面工作负载核心`、`图像和 3D 模型编辑器`、`.NET 分析工具` 等）。这些由安装器自动勾选管理，**不要手动取消勾选**（取消依赖会使安装器回滚父组件）。
+  - 名字误导但**不是**“单个组件”可勾选项：`MSIX Packaging Tools`（`ComponentGroup.MSIX.Packaging`）等 `isUiGroup=True` 的分组项虽然依赖闭包更小（约 347 MiB），但按微软安装器代码它们不会出现在“单个组件”勾选列表里（只出现在工作负荷摘要树中），因此不作为清单答案。
+  - 另一个可勾选的 `C++ WinUI 应用开发工具`（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.Cpp`，同样位于“开发活动”）也包含官方 targets，但它额外依赖 ARM64/ARM64EC MSVC 与 UWP 工具、`Windows 11 SDK 26100` 等，增量下载约 **2,815.6 MiB（约 2.95 GB）**，**不是最小集合**，无需勾选。
+- **截图中已安装项无需重复操作**：`适用于 x64/x86 的 MSVC 生成工具(最新版)`、`用于 Windows 的 C++ CMake 工具`、`Windows 11 SDK (10.0.28000.2957)`、`.NET SDK`、`.NET` 各运行时等保持原状即可，既不用重复勾选也不用取消；不需要切到“工作负荷”页。
+
+在装好该组件的机器上：
+
+- `ui/BNet-Patcher.WinUI.vcxproj` 按微软官方 WinUI 3 C++ 未打包桌面模板设置 `ApplicationType=Windows Store`、`ApplicationTypeRevision=10.0`、`AppContainerApplication=false`、`AppxPackage=false`、`WindowsPackageType=None`、`DesktopCompatible=true`（另设 `MinimalCoreWin=false`、`UseWinUI=true`、`WinUISDKReferences=false`、`EnableMsixTooling=false`）。
+- 官方 `Microsoft.Cpp.Common.props` 因 `WindowsStoreApp=true` 导入官方 `Microsoft.Cpp.AppContainerApplication.props`，自动将 `TargetPlatformIdentifier` 设为 `UAP`，并把 `_CppCommonExtensionTargets` 设为 `$(MSBuildExtensionsPath)\Microsoft\WindowsXaml\v$(VisualStudioVersion)\Microsoft.Windows.UI.Xaml.Cpp.targets`；随后官方 `Microsoft.CppCommon.targets` 自动 `<Import>` 该文件。
+- 根 `CPP.Targets` 根据 `TargetPlatformIdentifier=UAP` 且 `TargetPlatformMinVersion=10.0.17763.0` 重定向到官方 `8.21` targets，再与 NuGet `Microsoft.WindowsAppSDK.WinUI` 的 `Microsoft.UI.Xaml.Markup.Compiler.interop.targets` 衔接（`DefaultXamlRuntime=WinUI`，不走 Windows Kits 内置 UWP XAML 编译器）：
+  - `_ClCompile` 的 `BeforeClCompileTargets` 运行官方 `MarkupCompilePass1`（产出 `*.xaml.g.h`、`XamlTypeInfo.Impl.g.cpp` 等），随后 CppWinRT / `Midl` / `mdmerge` 产出中间 `BNetPatcher.winmd` 与投影头；
+  - `ComputeCompileInputsTargets` 中官方 `ComputeXamlGeneratedCompileInputs` 把 `XamlTypeInfo.g.cpp`（`CompilerIteration=XamlGenerated`）和 `XamlTypeInfo.Impl.g.cpp` 加入 `ClCompile`；
+  - `AfterBuildCompileTargets` 按官方顺序执行 `ComputeLinkInputsTargets` → `CreateWinMD` → `MarkupCompilePass2`（生成 `*.xaml.g.hpp`、`XamlTypeInfo.g.cpp` 和 `.xbf`）→ `CompileXamlGeneratedFiles`；
+  - `ClInclude` 项带 `<DependentUpon>App.xaml</DependentUpon>` / `<DependentUpon>MainWindow.xaml</DependentUpon>`（官方模板原有写法），使 XAML 编译器建立 `ClassToHeaderFileMap`，`XamlTypeInfo.g.cpp` 自动 `#include` 各页面的 `.xaml.h` 与 `.xaml.g.hpp`（其中含模板显式实例化），无需任何手写包装 `.cpp`；
+  - 官方 `XamlPreLink`（`BeforeTargets="Link"`）把 `CompilerIteration=XamlGenerated` 的 `.obj` 并入链接输入；
+  - `.xbf` 由官方 `interop.targets` 的 `CopyGeneratedXaml` / `CopyFilesToOutputDirectory` 链复制到 `OutDir`；
+  - `.pri` 由已随 NuGet 还原的官方 `Microsoft.Windows.SDK.BuildTools.MSIX` MRT Core targets（`EnableCoreMrtTooling=true`，调用 `MakePri.exe`）生成：对 `OutputType=WinExe` 自动置 `PrependPriInitialPath=false` → `PriIndexName` 为空（因此 URI 为根相对的 `ms-appx:///App.xaml` 和 `ms-appx:///MainWindow.xaml`），输出 `$(TargetDir)BNet-Patcher.pri`（`$(TargetName).pri`，不是 `resources.pri`）。
+- 官方 `AppContainerApplication.props` 默认把 `Link.AppContainer` 和 `Link.EnableUAC` 设为面向 UWP 的值；本项目在 `ItemDefinitionGroup` 中显式恢复桌面值 `AppContainer=false`、`EnableUAC=true`、`UACExecutionLevel=AsInvoker`，并引入官方模板式 `ui/app.manifest`（`supportedOS` Win10/11 + `dpiAwareness` PerMonitorV2），最终嵌入清单包含 `asInvoker`、`uiAccess="false"`、`PerMonitorV2`。
+- 编译宏 `DISABLE_XAML_GENERATED_MAIN` 和 `_VSDESIGNER_DONT_LOAD_AS_DLL` 继续关闭生成的 `wWinMain` 与 VS 设计器 DLL 导出，由 `src/main.cpp` 管理生命周期；MSBuild `/MT`（Debug `/MTd`）链接 CMake 产出的同运行库 `bnp_core.lib`，PCH 仅用于 `ui/` 下 UI `.cpp`。
+
+### 3.2 CMake 与脚本入口（配置阶段硬检查）
+
+- 标准入口不变：`& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。
+- `build.ps1` 和 `CMakeLists.txt` 都会**前置检查**当前 VS 安装中是否存在官方 `Microsoft.Windows.UI.Xaml.CPP.Targets` 与 `Application Type\Windows Store\10.0\Default.props`。缺失时立即给出中文/英文明确错误，指出只需在“单个组件”勾选 `.NET WinUI 应用开发工具`，以非零退出码终止，**不下载、不安装 VS 组件、不回退自写 targets**。
 - CMake 配置阶段执行一次 MSBuild `Restore`（获取 Foundation 头文件与 `Bootstrap.lib` 以编译 `bnp_bootstrap_tests`）。
 - Ninja 自定义命令通过 `cmake/RunMsBuild.cmake` 运行 MSBuild `Restore` 和 `Build`：完整 stdout/stderr 保存到 `build/native/winui-logs/`，成功时只打印摘要行，失败时完整输出日志并让构建失败。
-- `cmake/StageWinUiApp.cmake` 使用**允许列表**重建干净的 `build/native/app/` 目录（不把 PDB、中间 `.winmd` 或 WebView2 文件带进去），同时把运行所需的同名文件同步到 `build/native/` 根目录供直接运行。
-- Ninja 依赖声明包含 `bnp_core`、负载和源文件，二次构建时 Ninja 完全跳过 MSBuild（已实测第二次构建只检查外部负载项目并执行 `copy_if_different`，MSBuild 未运行）。
+- `cmake/StageWinUiApp.cmake` 使用**允许列表**重建干净的 `build/native/app/` 目录（只复制 `BNet-Patcher.exe`、`Bootstrap.dll`、两个 `.xbf`、`BNet-Patcher.pri`，加上 x86 插件和签名包），同时把运行所需的同名文件同步到 `build/native/` 根目录供直接运行。中间 `.winmd`、`.pdb` 和 WebView2 副本留在 `winui-bin/`，不进入 `app/`。
 
-### 3.2 PRI / XBF 与 x86 插件外置的决定
+### 3.3 PRI / XBF 与 x86 插件外置的决定
 
 `06-decisions.md` 与 `05-roadmap.md` 允许“内嵌/同目录 x86 插件”以及由后续原型决定“PRI/XBF 是否外置”。原型实测后确认采用**同目录外置**：
 
@@ -125,19 +161,19 @@ WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,076,736 |
+| `BNet-Patcher.exe` | 1,075,712 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
 | `MainWindow.xbf` | 3,454 |
 | `BNet-Patcher.pri` | 5,024 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **1,637,097（约 1.561 MiB / 1,598.73 KiB）** |
+| **合计（7 个文件，2 个目录）** | **1,636,073（约 1.560 MiB / 1,597.73 KiB）** |
 
-其中：
+其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名与 `app.manifest` 后实测）：
 
-- 核心 EXE + x86 插件 = `1,225,216` 字节（约 1.17 MiB）；此前 Win32 开发版两者合计约 0.87 MiB，WinUI/C++/WinRT 界面本身只增加约 304 KiB。
-- PRI + XBF 合计仅 `9,170` 字节（约 9 KiB）。
+- 核心 EXE + x86 插件 = `1,224,192` 字节（约 1.167 MiB）。
+- PRI + XBF 合计仅 `9,170` 字节（约 9 KiB），与上一版字节数完全一致。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录。
 - 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录缩小到约 **1.57%**。
 - 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）。
@@ -147,9 +183,9 @@ WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1
 ### 4.2 二进制依赖（`dumpbin` 实测）
 
 - `BNet-Patcher.exe` 导入：`bcrypt.dll`、`COMCTL32.dll`、`SHELL32.dll`、`ole32.dll`、`OLEAUT32.dll`、`USER32.dll`、`GDI32.dll`、`ADVAPI32.dll`、`KERNEL32.dll` 和两个 WinRT API Set（`api-ms-win-core-winrt-l1-1-0.dll`、`api-ms-win-core-winrt-error-l1-1-1.dll`），以及本地 `Microsoft.WindowsAppRuntime.Bootstrap.dll`。
-- **不导入** `MSVCP140.dll`、`VCRUNTIME140.dll`、`VCRUNTIME140_1.dll`（MSVC 运行库为静态 `/MT`）；**不导入** `Microsoft.UI.Xaml.dll`、`Microsoft.WindowsAppRuntime.dll` 或任何 Frida/JS DLL。
+- **不导入** `MSVCP140.dll`、`VCRUNTIME140.dll`、`VCRUNTIME140_1.dll`（MSVC 运行库为静态 `/MT`）；**不导入** `Microsoft.UI.Xaml.dll`、`Microsoft.WindowsAppRuntime.dll`、`WebView2Loader.dll` 或任何 Frida/JS DLL。
 - `Microsoft.WindowsAppRuntime.Bootstrap.dll` 静态只依赖系统 API Set/UCRT，`Microsoft.WindowsAppRuntime.dll` 位于**延迟加载**段（实测 `dumpbin /imports` 的 delay load 段）。
-- 清单由 MSVC 链接器嵌入（`level='asInvoker' uiAccess='false'`），DPI 感知为 PerMonitorV2（实测 `GetAwarenessFromDpiAwarenessContext` 返回 `2` = `DPI_AWARENESS_PER_MONITOR_AWARE`）。
+- 嵌入清单由 MSVC 链接器与 `ui/app.manifest` 合并生成（`mt -inputresource` 实测提取确认 `requestedExecutionLevel level="asInvoker" uiAccess="false"`、`dpiAwareness` = `PerMonitorV2`、`supportedOS` `{8e0f7a12-...}`），DPI 运行时实测 `GetAwarenessFromDpiAwarenessContext` 返回 `2` = `DPI_AWARENESS_PER_MONITOR_AWARE`。
 
 ### 4.3 用户运行要求
 
@@ -175,13 +211,16 @@ WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1
 
 ### 6.1 构建与 CTest
 
-- `scripts/build.ps1 -Configuration Release`：成功；CTest **4/4 通过**：
-  - `bnp_unit_tests`
-  - `bnp_native_injection`（另单独连续运行 20 次跨位数注入全部通过）
-  - `bnp_native_policy`（含合成 `effectiveHook` 测试）
-  - `bnp_bootstrap`（新增）
-- 独立目录 `build/debug-check` 的 `Debug` 构建（`MultiThreadedDebug`）：成功，CTest 4/4 通过；该 Debug 暂存目录运行 `smoke-tray.ps1` 同样通过（测试后已清理临时 Debug 构建目录）。
-- 二次 `cmake --build`：Ninja 未重新触发 MSBuild 构建，确认增量构建有效。
+**本轮（删除 `NativeXaml.targets`、切换官方 MSBuild C++ XAML targets 与官方中文产品名）证据与边界**：
+
+- **前置拦截实测（符合预期）**：本机尚未在 VS 中勾选 `.NET WinUI 应用开发工具`（程序与测试均不擅自修改用户 VS 安装）。实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出精确组件名称、组件 ID 和预期文件路径，不会回退自写编排。
+- **官方 targets 真实编译验证（隔离沙箱模拟组件已安装路径，不写入系统 VS 目录）**：从 `catalog.json` 对应微软官方 CDN payload 下载并提取 `Windows.Build` VSIX、`VC.MSBuild.v180.Base/X64/X86.UWP` VSIX 与 `VC_CRT.Desktop.Appx.140.msi`（含外置 CAB）到 Temp 沙箱，仅在命令行通过标准 MSBuild 全局属性 `-p:VCTargetsPath`、`-p:_CppCommonExtensionTargets`（指向沙箱内微软官方未修改的 `v18.0\Microsoft.Windows.UI.Xaml.CPP.Targets`）、`-p:SDKExtensionDirectoryRoot` 模拟组件已安装后的文件位置，其余 MSBuild 参数与 `cmake/RunMsBuild.cmake` 完全一致，直接编译仓库真实 `ui/BNet-Patcher.WinUI.vcxproj`：
+  - 清空 `winui-obj`/`winui-bin` 后从零 Release 构建：`Restore` 与 `Build` 均退出码 `0`，`/W4` 下 **0 警告、0 错误**；随后运行未修改的 `cmake/StageWinUiApp.cmake` 生成真实 `build/native/app/` 与 `build/native/` 输出。
+  - 独立 Debug 构建（`Configuration=Debug`、`MultiThreadedDebug`）：`Restore` 与 `Build` 均退出码 `0`，**0 警告**；暂存到独立目录验证通过（测试后清理临时目录）。
+- **单元与策略测试**：在隔离目录以 `-DBNP_BUILD_APP=OFF` 编译最新 `bnp_core`（含新的 `product.cpp` 中文名与 `test_main.cpp` 新断言），CTest **3/3 通过**（`bnp_unit_tests`、`bnp_native_injection`、`bnp_native_policy`）；`bnp_bootstrap_tests.exe` 直接运行通过。`product.cpp` 中所有中文显示名与类型词另经 Python 脚本与战网官方缓存 `strings['zhCN']` 值做逐字相等比对，全部精确命中。
+- **尚待用户安装组件后补跑的一步**：用户在 VS Installer“单个组件”安装 `.NET WinUI 应用开发工具` 后，直接运行 `scripts\build.ps1 -Configuration Release` 即可走无任何沙箱参数的标准 Ninja + `RunMsBuild.cmake` + CTest 4/4 全链路；这一步在组件未安装前本机无法按标准路径执行。
+
+**上一轮（`NativeXaml` 时期）历史证据（仅作参考，非本轮标准入口结果）**：当时 `scripts/build.ps1` Release 与独立 Debug 构建成功、CTest 4/4 通过、二次 Ninja 构建跳过 MSBuild。
 
 ### 6.2 Runtime / Bootstrapper 测试（`bnp_bootstrap_tests`）
 
@@ -197,8 +236,7 @@ WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1
 
 ### 6.3 WinUI 托盘、窗口、DPI 与 UIA 冒烟（`smoke-tray.ps1`）
 
-- 冒烟脚本从 `build/native/app/` 整目录复制（验证干净发布目录本身自足），在暂停配置下运行。
-- 在 PowerShell 7 和系统自带 **Windows PowerShell 5.1**（`powershell.exe -File`）下均通过，并显式使用 `-Encoding UTF8` 读取无 BOM UTF-8 JSON（避免 PS 5.1 按 GBK 解码中文吞掉引号）。
+- 冒烟脚本从暂存目录整目录复制（验证干净发布目录本身自足），在暂停配置下运行。本轮官方 targets 构建的 Release 暂存目录（`build/native/app/`）在 **PowerShell 7** 和 **Windows PowerShell 5.1**（`powershell.exe -File`）下均通过；Debug 官方 targets 暂存目录在 PowerShell 7 下也通过（测试后清理 Debug 临时目录）。
 - 实测通过项：
   - 干净目录 7 个必需文件全部存在；暂停状态为 `gray`，Agent 状态 `paused`，无受保护产品，日志无 `agent_attached`/`product_protected`/`agent_attach_error`；
   - `Shell_NotifyIconGetRect` 返回 `HR = 0` 且屏幕矩形非空（托盘图标真实存在于 Shell 通知区域）；
@@ -220,14 +258,15 @@ WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1
 
 ### 6.5 CLI、签名与文件完整性
 
-- Agent 9922 真实磁盘签名验证及单字节/签名包篡改拒绝：`bnp_tests.exe` 全部通过。
-- `test-cli.ps1 -RequireLocalBaseline` 通过：六产品（Retail/Titan 为 CN PATCH，其余四个为全球版 `SKIP_GLOBAL`），Titan 固定 10 语言全 `mask=3` 且不含 `itIT`，Retail 保留自身 11 语言，非法参数拒绝。
-- CLI 不依赖共享 Runtime 初始化：在只有 `BNet-Patcher.exe` 和 `Microsoft.WindowsAppRuntime.Bootstrap.dll`（无 `.xbf`、`.pri`、负载 DLL）的目录中，`--scan` 与 `--verify-agent` 均返回 `0`。单独复制裸 EXE（连本地引导 DLL 都没有）会在进程加载阶段失败（`0xC0000135`），所以分发时必须保留同目录引导 DLL。
-- 14 份 `.build.info`、Agent EXE、`Agent.dat` 和官方 Product Config 的 SHA-256 前后变化数为 **0**。
-- `product.db` 可能被 Agent 自身写入元数据，未回写官方数据库；前后逐项比较六产品的 Product、版本、Build Key、区域、类型、installed/supported/display/effectiveDisplay、CN 额外标签和 Product Config 哈希，语义差异为空（`[]`）。
-- 测试结束后 `BNet-Patcher`、`Agent`、`Battle.net` 和无害注入测试进程残留数均为 `0`，`Run` 启动项为空（默认手动启动）。
+- Agent 9922 真实磁盘签名验证及单字节/签名包篡改拒绝：`bnp_unit_tests` 与 `test-cli.ps1` 的 `--verify-agent` 均通过。
+- `test-cli.ps1 -AgentPath ... -RequireLocalBaseline` 在 **PowerShell 7** 下完整通过：六产品（`wow`/`wow_classic_titan` 为 CN `PATCH`，其余四个为全球版 `SKIP_GLOBAL`），Titan 固定 10 语言全 `mask=3` 且不含 `itIT`，Retail 保留自身 11 语言，非法参数拒绝，AgentVerified=`True`。在 Windows PowerShell 5.1 下，所有扫描、基线和签名断言同样执行并通过，但脚本最后一行原有的 `Set-Content -Encoding utf8NoBOM`（PS 5.1 不支持该枚举值，历史脚本写法，本轮未改动）在写汇总 `result.json` 时失败。
+- 本轮 `--scan` 输出 JSON 已核对 `display_name` 与 `kind` 字段为新的官方中文值（`魔兽世界`/`正式`、`泰坦重铸`/`经典怀旧服`、`魔兽世界（经典怀旧服）`/`经典怀旧服`、`旧世经典服务器`/`经典怀旧服`、`“燃烧的远征”周年纪念`/`经典怀旧服`、`《魔兽世界》：“无限”`/`“无限”`）。
+- 上一轮已验证 CLI 不依赖共享 Runtime 初始化（仅 EXE + `Bootstrap.dll` 目录下 `--scan`/`--verify-agent` 返回 `0`，本轮未改 `main.cpp` CLI 优先路径）；上一轮 14 份受保护文件 SHA-256 变化数为 0、Product Config 语义差异为空的结论属于历史证据，本轮未改动任何受保护文件写入逻辑。
+- 本轮测试结束后 `BNet-Patcher`、`Agent`、`Battle.net`、`Wow` 和无害注入测试进程残留数均为 `0`，`Run` 启动项为空（默认手动启动），`smoke-agent.ps1` 三次报告 `StartupRegistryUnchanged: true`。
 
 ## 7. 构建与复现命令
+
+前置条件：先在 Visual Studio Installer → 当前实例“修改” → “单个组件”页勾选 **`.NET WinUI 应用开发工具`**（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`，类别“开发活动”）并完成安装。
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release
@@ -250,7 +289,7 @@ WinUI NuGet 包本身包含完整的 `CompileXaml` 任务和 `MarkupCompilePass1
 
 - `build/native/`：CMake Ninja 主构建目录（不要覆盖根 `build/` 下另一套 Visual Studio 缓存）。
 - `build/native/app/`：干净的发布布局目录，用于复制分发和体积统计。
-- `build/native/winui-obj/`、`build/native/winui-bin/`、`build/native/winui-logs/`：MSBuild 中间目录、原始链接输出和 MSBuild 日志（`winui-bin/` 含 `.pdb`，不要整目录分发）。
+- `build/native/winui-obj/`、`build/native/winui-bin/`、`build/native/winui-logs/`：MSBuild 中间目录、原始链接输出和 MSBuild 日志（`winui-bin/` 含 `.pdb`、中间 `.winmd` 及 NuGet 复制到本地的 WebView2 副本，**只通过 `StageWinUiApp.cmake` 按允许列表取文件，不要整目录分发**）。
 
 ## 8. 仍未完成的发布门槛
 

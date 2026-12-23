@@ -113,6 +113,27 @@ if(BNP_BUILD_APP)
         endif()
     endif()
 
+    # Require Microsoft's official MSBuild C++ XAML targets and Windows Store application-type props.
+    # The UI project follows Microsoft's official WinUI C++ unpackaged model and is imported by VC targets.
+    get_filename_component(_bnp_vs_bin_dir "${BNP_MSBUILD_EXE}" DIRECTORY)
+    get_filename_component(_bnp_vs_current_dir "${_bnp_vs_bin_dir}" DIRECTORY)
+    get_filename_component(_bnp_vs_msbuild_dir "${_bnp_vs_current_dir}" DIRECTORY)
+    get_filename_component(_bnp_vs_install_dir "${_bnp_vs_msbuild_dir}" DIRECTORY)
+    file(GLOB _bnp_official_xaml_targets
+        "${_bnp_vs_install_dir}/MSBuild/Microsoft/WindowsXaml/v*/Microsoft.Windows.UI.Xaml.CPP.Targets")
+    file(GLOB _bnp_store_default_props
+        "${_bnp_vs_install_dir}/MSBuild/Microsoft/VC/v*/Application Type/Windows Store/10.0/Default.props")
+    if(NOT _bnp_official_xaml_targets OR NOT _bnp_store_default_props)
+        message(FATAL_ERROR
+            "Microsoft official MSBuild C++ XAML targets are not installed in this Visual Studio instance "
+            "(expected MSBuild/Microsoft/WindowsXaml/v*/Microsoft.Windows.UI.Xaml.CPP.Targets and "
+            "MSBuild/Microsoft/VC/v*/Application Type/Windows Store/10.0/Default.props under ${_bnp_vs_install_dir}).\n"
+            "Open Visual Studio Installer -> Modify -> Individual components (单个组件), check the single item "
+            "'.NET WinUI 应用开发工具' (component ID: Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp, "
+            "category '开发活动'), and click Modify. This project uses Microsoft's official XAML targets only; "
+            "custom NativeXaml.targets orchestration has been removed and is not used as a fallback.")
+    endif()
+
     set(BNP_WINUI_PROJ "${CMAKE_CURRENT_SOURCE_DIR}/ui/BNet-Patcher.WinUI.vcxproj")
     set(BNP_WINUI_INT_DIR "${CMAKE_CURRENT_BINARY_DIR}/winui-obj")
     set(BNP_WINUI_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/winui-bin")
@@ -214,10 +235,10 @@ if(BNP_BUILD_APP)
             copy_native_payload
             "${BNP_WINUI_PROJ}"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/packages.lock.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/NativeXaml.targets"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.idl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/app.manifest"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWinUiApp.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunMsBuild.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"

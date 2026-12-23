@@ -158,6 +158,24 @@ void testProductsAndPolicies() {
         static_cast<int>(bnp::ProductKind::PTR), "PTR kind");
     equal(static_cast<int>(bnp::identifyProduct("wow_beta", "wow_beta")),
         static_cast<int>(bnp::ProductKind::Beta), "Beta kind");
+    equal(bnp::productDisplayName(bnp::ProductKind::Retail, "WoW"), "魔兽世界", "Retail official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Classic, "WoWClassic"), "魔兽世界（经典怀旧服）", "Classic official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Era, "wow_classic_era"), "旧世经典服务器", "Era official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Anniversary, "wow_anniversary"), "“燃烧的远征”周年纪念", "Anniversary official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Forever, "WoWF"), "《魔兽世界》：“无限”", "Forever official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Titan, "WoWClassicTitan"), "泰坦重铸", "Titan official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::PTR, "WoW PTR"), "公开测试服", "PTR official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Beta, "WoW Beta"), "Beta测试", "Beta official zhCN name");
+    equal(bnp::productDisplayName(bnp::ProductKind::Unknown, "custom_uid"), "custom_uid", "Unknown keeps product label");
+    equal(bnp::productKindName(bnp::ProductKind::Retail), "正式", "Retail official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Classic), "经典怀旧服", "Classic official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Era), "经典怀旧服", "Era official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Anniversary), "经典怀旧服", "Anniversary official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Forever), "“无限”", "Forever official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Titan), "经典怀旧服", "Titan official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::PTR), "公开测试服", "PTR official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Beta), "Beta测试", "Beta official zhCN kind");
+    equal(bnp::productKindName(bnp::ProductKind::Unknown), "未知", "Unknown official zhCN kind");
     equal(static_cast<int>(bnp::identifyProduct("wow_future", "WoW")),
         static_cast<int>(bnp::ProductKind::Unknown), "unknown UID never borrows a known product policy");
     equal(bnp::titanLocales().size(), 10U, "Titan fixed size");

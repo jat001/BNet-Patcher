@@ -261,15 +261,22 @@ std::string canonicalProduct(std::string_view uid, std::string_view buildProduct
 }
 
 std::string productDisplayName(ProductKind kind, std::string_view product) {
+    // Official Battle.net zhCN product catalog strings (world_of_warcraft fragment, strings['zhCN']):
+    //   WOW_NAME, WOW_CLASSIC_NAME, WOW_HUB_PLAY_SELECTOR_DISPLAY_NAME_CLASSIC_ERA
+    //   (also WOW_GAME_MODE_CLASSIC_ERA_BASE), WOW_CLASSIC_BC_ANNIVERSARY_NAME,
+    //   WOW_FOREVER_NAME, WOW_CLASSIC_TITAN_DISPLAY_NAME, WOW_PTR_VERSION_TYPE_NAME.
+    // default#TYPES_BETA_NAME comes from the Battle.net 'default' fragment zhCN strings.
+    // Stable official strings are preferred over stage-specific names (such as the current
+    // MoP Classic title for wow_classic) so names do not go stale when Classic advances.
     switch (kind) {
-    case ProductKind::Retail: return "魔兽世界（正式服）";
-    case ProductKind::Classic: return "魔兽世界（经典怀旧服）";
-    case ProductKind::Era: return "魔兽世界（经典旧世）";
-    case ProductKind::Anniversary: return "魔兽世界（周年纪念服）";
-    case ProductKind::Forever: return "魔兽世界（永久服）";
-    case ProductKind::Titan: return "魔兽世界（泰坦重铸）";
-    case ProductKind::PTR: return "WoW PTR";
-    case ProductKind::Beta: return "WoW Beta";
+    case ProductKind::Retail: return "魔兽世界";                    // WOW_NAME
+    case ProductKind::Classic: return "魔兽世界（经典怀旧服）";       // WOW_CLASSIC_NAME
+    case ProductKind::Era: return "旧世经典服务器";                  // WOW_HUB_PLAY_SELECTOR_DISPLAY_NAME_CLASSIC_ERA
+    case ProductKind::Anniversary: return "“燃烧的远征”周年纪念";    // WOW_CLASSIC_BC_ANNIVERSARY_NAME
+    case ProductKind::Forever: return "《魔兽世界》：“无限”";        // WOW_FOREVER_NAME
+    case ProductKind::Titan: return "泰坦重铸";                      // WOW_CLASSIC_TITAN_DISPLAY_NAME
+    case ProductKind::PTR: return "公开测试服";                      // WOW_PTR_VERSION_TYPE_NAME
+    case ProductKind::Beta: return "Beta测试";                       // default#TYPES_BETA_NAME
     case ProductKind::Unknown: break;
     }
     return product.empty() ? "未知 WoW 产品" : std::string(product);
@@ -285,18 +292,22 @@ std::string regionName(Region region) {
 }
 
 std::string productKindName(ProductKind kind) {
+    // Official zhCN category / type terms from Battle.net catalog:
+    // CATEGORIES_LIVE_NAME ("正式"), TYPES_WOW_CLASSIC ("经典怀旧服"),
+    // WOW_HUB_TAB_TITLE_FOREVER ("“无限”"), WOW_PTR_VERSION_TYPE_NAME ("公开测试服"),
+    // default#TYPES_BETA_NAME ("Beta测试"), CATEGORIES_UNKNOWN_NAME ("未知").
     switch (kind) {
-    case ProductKind::Retail: return "Retail";
-    case ProductKind::Classic: return "Classic";
-    case ProductKind::Era: return "Era";
-    case ProductKind::Anniversary: return "Anniversary";
-    case ProductKind::Forever: return "Forever";
-    case ProductKind::Titan: return "Titan";
-    case ProductKind::PTR: return "PTR";
-    case ProductKind::Beta: return "Beta";
-    case ProductKind::Unknown: return "Unknown";
+    case ProductKind::Retail: return "正式";                         // CATEGORIES_LIVE_NAME
+    case ProductKind::Classic: return "经典怀旧服";                   // TYPES_WOW_CLASSIC
+    case ProductKind::Era: return "经典怀旧服";                       // TYPES_WOW_CLASSIC
+    case ProductKind::Anniversary: return "经典怀旧服";               // TYPES_WOW_CLASSIC
+    case ProductKind::Forever: return "“无限”";                       // WOW_HUB_TAB_TITLE_FOREVER
+    case ProductKind::Titan: return "经典怀旧服";                     // TYPES_WOW_CLASSIC
+    case ProductKind::PTR: return "公开测试服";                       // WOW_PTR_VERSION_TYPE_NAME
+    case ProductKind::Beta: return "Beta测试";                        // default#TYPES_BETA_NAME
+    case ProductKind::Unknown: return "未知";                         // CATEGORIES_UNKNOWN_NAME
     }
-    return "Unknown";
+    return "未知";
 }
 
 std::vector<AgentProductRecord> parseAgentProductDatabase(const Bytes& bytes) {

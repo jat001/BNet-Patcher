@@ -46,7 +46,9 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - 采用未打包、依赖共享 Windows App SDK Runtime 的部署方式，先固定 1.8；不采用自包含 WinUI。
 - 缺少 Runtime 时明确报错，不自动下载、安装或请求 UAC。
 - 原“零依赖单 EXE”目标修订为“小型应用目录 + 明确共享 Runtime 依赖”。经原型实测确认：x86 插件以同目录文件分发（不内嵌提取），签名包、XBF 和 PRI 均外置于程序目录（已允许的同目录交付选项）。
-- 应用自有目录以约 2–8 MiB 作为研究预算；最终实测干净发布目录为 **1,637,097 字节（约 1.56 MiB）**，包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
+- 应用自有目录以约 2–8 MiB 作为研究预算；官方 MSBuild C++ XAML targets 构建实测干净发布目录为 **1,636,073 字节（约 1.560 MiB）**，包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
+- WinUI XAML 构建编排只使用微软官方 MSBuild C++ XAML targets（官方 VC props 自动导入 `Microsoft.Windows.UI.Xaml.Cpp.targets`）；严禁恢复自写 `NativeXaml.targets` 或任何替代性的手写 XAML 挂接/包装 `.cpp` 生成编排。缺少官方 targets 时明确报错并提示用户在 VS Installer“单个组件”勾选 `.NET WinUI 应用开发工具`（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`），程序与构建脚本不得自行修改用户的 VS 安装。
+- 状态窗口的产品显示名与类型列采用战网官方目录 `zhCN` 现成中文译名（如 `魔兽世界`、`魔兽世界（经典怀旧服）`、`旧世经典服务器`、`泰坦重铸`、`《魔兽世界》：“无限”`、`公开测试服`、`Beta测试`），不自造括号名或英文类别名。
 
 提交 `2ece858` 的 C++23 + Win32 + frida-core 构建仅作回退和研究基线。当前原生内存引擎与 WinUI 3 界面均已实现并通过本轮测试。
 
