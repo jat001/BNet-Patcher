@@ -223,5 +223,6 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 - 修改产品策略、版本适配、生命周期或验收结论时，同步更新对应设计文档，避免新旧结论并存。
 - 不把研究上的“隔离测试通过”写成“端到端验收通过”，也不在真实高版本补丁测试完成前移除发布限制。
 - **PowerShell 脚本双宿主兼容、pwsh 默认**：所有 `scripts/*.ps1` 默认面向 `pwsh`（PowerShell 7+）运行（文档示例与派生子 PowerShell 进程均优先 `pwsh`），同时必须能在 Windows PowerShell 5.1（`powershell.exe`）下完整运行。禁止在脚本中使用 PS 7 专属语法（三元 `?:`、`??` 等）或 PS 5.1 不支持的参数/枚举（如 `Set-Content -Encoding utf8NoBOM`）；写无 BOM UTF-8 统一用 `[System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))` 保证两宿主字节一致。
+- **文本格式遵循 `.editorconfig`**：全仓文本统一 LF、末尾换行、去行尾空白、空格缩进（`indent_size = 4` / `tab_width = 4`）；编码仅 `scripts/*.ps1` 使用 `utf-8-bom`（确保 Windows PowerShell 5.1 正确解析中文脚本），其余所有文件一律 `utf-8` 无 BOM。新建或修改文件后保持 `.editorconfig` 各 section 键名字母序及规则不变。
 - **单一职责提交**：一个 commit 只能做一件事，不把不相干的修改放进同一个 commit；规则变更、脚本新增、引擎/界面/文档等不同主题的改动必须拆成各自独立的 commit（与某改动直接配套且不可分割的测试与文档属于同一件事，纯无关改动必须分开）。
 - **提交 Sign-off**：自 2026-12-24 本条规则生效起，所有新 commit 必须包含 `Signed-off-by` 尾注（统一使用 `git commit --signoff` / `-s` 生成，并核对尾部签名行存在）；不回改或重写此前无 sign-off 的历史 commit。

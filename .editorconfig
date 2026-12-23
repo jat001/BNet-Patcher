@@ -3,13 +3,11 @@ root = true
 [*]
 charset = utf-8
 end_of_line = lf
-indent_size = 2
+indent_size = 4
 indent_style = space
 insert_final_newline = true
-tab_width = 2
+tab_width = 4
 trim_trailing_whitespace = true
 
-# Only scripts intended to run under Windows PowerShell 5.1 use utf-8-bom (PS 5.1 misreads BOM-less UTF-8 as ANSI);
-# all other files, including PowerShell 7-only scripts, use utf-8 without BOM as configured above.
-[scripts/{build,install-build-deps,smoke-tray,test-cli}.ps1]
+[scripts/*.ps1]
 charset = utf-8-bom

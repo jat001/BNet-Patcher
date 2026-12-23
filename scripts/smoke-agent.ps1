@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$AgentPath = 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe',
     [switch]$EarlyAttach,
     [switch]$CrashController
