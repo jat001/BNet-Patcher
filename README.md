@@ -21,11 +21,17 @@ BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘�
 
 需要安装 MSVC C++ 工具集（本机为 Visual Studio 18 `v145`）和 Windows 10/11 SDK（`10.0.22000.0` 及以上），首次构建需要访问 NuGet 还原构建依赖。
 
-此外，本项目只使用**微软官方 MSBuild C++ XAML targets**（不提供自写编排或回退），因此需要在 Visual Studio Installer → 当前实例“修改” → **“单个组件”**页（不要切到“工作负荷”页）中补充勾选唯一一项（无需重复勾选已装项）：
+此外，本项目只使用**微软官方 MSBuild C++ XAML targets**（不提供自写编排或回退），因此需要在你的 Visual Studio 实例中安装这些官方构建文件。推荐用微软官方 `setup.exe` 的 `--add` 接口按最小闭包安装（**先关闭已打开的 VS Installer 窗口**），不会新增任何“工作负荷”勾选，也不会拉入 C# 编译器 / .NET 4.8 SDK / ClickOnce 等组件（增量约 60 个底层包、下载约 347 MiB）：
 
-- **`.NET WinUI 应用开发工具`**（组件 ID：`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`，类别“开发活动”）。它的自动依赖由安装器自行带上；微软官方的 `MSIX Packaging Tools` 等组标题不属于“单个组件”可勾选项，不用寻找。
+```powershell
+& "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify `
+  --installPath "C:\Program Files\Microsoft Visual Studio\18\Enterprise" `
+  --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive
+```
 
-安装该组件后执行：
+如果你只想用图形界面手动勾选：在 Visual Studio Installer →“修改”→ **“单个组件”**页搜索 WinUI，勾选 **`.NET WinUI 应用开发工具`**（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`）。但注意它的依赖会带出多个 C#/.NET 子组件，安装器预览的“要求的总空间”可达约 8 GB，因此不作为首选推荐。
+
+安装完成后执行：
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release

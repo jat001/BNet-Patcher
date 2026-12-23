@@ -57,10 +57,12 @@ $storePropsPath = Join-Path $vcVersionDir.FullName 'Application Type\Windows Sto
 if (-not $xamlTargets -or -not (Test-Path $storePropsPath)) {
     $message = @"
 缺少微软官方 MSBuild C++ XAML targets（Microsoft.Windows.UI.Xaml.CPP.Targets / Application Type Windows Store props）。
-请打开 Visual Studio Installer -> 当前 Visual Studio 右侧“修改” -> “单个组件”页（不要切到“工作负荷”页），
-在搜索框输入 WinUI 或左侧选择类别“开发活动”，勾选唯一一项：.NET WinUI 应用开发工具
-（组件 ID：Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp），然后点击“修改”完成安装。
-安装完成后重新运行本脚本。本项目仅使用微软官方 XAML 构建编排，已删除自写 NativeXaml.targets 且不会回退。
+本项目仅使用微软官方 XAML 构建编排（已删除自写 NativeXaml.targets，不会回退），也不会自行修改你的 VS 安装。
+推荐用微软官方安装器的最小闭包方式安装（先关闭已打开的 VS Installer 窗口，再在管理员 PowerShell 中执行）：
+  & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "$($installation.FullName)" --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive
+说明：该 ID 的 catalog 类型是 Component（不是 Workload），不会添加任何工作负荷勾选，也不会拉入 C# Roslyn / .NET Framework 4.8 SDK / ClickOnce 等组件；增量约 60 个底层包、下载约 347 MiB（含 MSIX 工具链依赖的一个 .NET Core SDK 5.0 MSI）。
+如果只想用图形界面手动操作：在 VS Installer“单个组件”页搜索 WinUI 并勾选“.NET WinUI 应用开发工具”（Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp），但它会连带多个 C#/.NET 子组件（预览总空间可达约 8 GB）。
+安装完成后重新运行本脚本即可。
 "@
     throw $message
 }

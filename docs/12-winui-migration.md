@@ -108,23 +108,40 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 本项目**只使用微软官方 MSBuild C++ XAML targets** 和 VC/MSBuild 原生构建流水线，**不再提供也不允许回退到自写 XAML 编排**。原先的 `ui/NativeXaml.targets`（及其中 `BnpXamlPass1/2`、`BnpXamlResources`、手写包装 `.cpp` 生成逻辑）已经彻底删除：`.vcxproj` 不再 `<Import>` 它，`CMakeLists.txt` 也不再依赖它，仓库中没有任何替代性的 XAML 编排 `.targets` 文件。
 
-### 3.1 VS 必需组件（只列“单个组件”最小勾选清单）
+### 3.1 VS 必需组件（最小闭包安装方式与 GUI 备选对比）
 
 微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供；`Microsoft.VCLibs.Desktop` Extension SDK 的 `SDKManifest.xml` 由闭包内的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 提供（WebView2 在 `TargetPlatformIdentifier=UAP` 下会声明对该 Extension SDK 的引用，因此必须存在）。
 
-按当前机器已安装包集合（`_Instances\<id>\state.packages.json` 与 `Packages\` 目录一致）和通道目录 `catalog.json` 的非 Optional 依赖闭包计算，并且核对 VS Installer 自身 UI 源码（反编译 `setup.exe` 中 `IndividualComponentsPageViewModel.GenerateComponentVMs` 调用 `component.IsVisible(includeGroups: false)`，即 `!IsRequired && Applicability.IsApplicable && !IsUIGroup`，且 `product.Components` 只包含 `type='Component'` 包）：
+按当前机器已安装包集合（`_Instances\<id>\state.packages.json` 与 `Packages\` 目录一致）和通道目录 `catalog.json` 的非 Optional 依赖闭包计算。核对 VS Installer 自身源码（反编译本机 `setup.exe` 4.14.1015）发现两条不同入口：
 
-- **最小补充只需勾选 1 个“单个组件”**：
-  - **名称**：`.NET WinUI 应用开发工具`（`zh-cn` 精确标题；类别 `开发活动`）
-  - **组件 ID**：`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`
-  - 当前机器未安装；`isUiGroup` 未设置（不是分组标题，在“单个组件”页可直接勾选）。
-  - 增量安装：约 207 个包，下载量约 **1,781.8 MiB（约 1.87 GB）**。闭包内包含 `Windows.Build` VSIX、`Base.UWP`/`X64.UWP`/`X86.UWP` 和 CRT AppX MSI，官方构建所需文件齐全。
-  - 安装器会自动带出它的非 Optional 依赖组件（如 `MSBuild`、`NuGet 包管理器`、`C# 和 Visual Basic Roslyn 编译器`、`C# 和 Visual Basic`、`ClickOnce 发布`、`.NET Framework 4.8 SDK`、`.NET Framework 4.7.2 目标包`、`文本模板转换`、`托管桌面工作负载核心`、`图像和 3D 模型编辑器`、`.NET 分析工具` 等）。这些由安装器自动勾选管理，**不要手动取消勾选**（取消依赖会使安装器回滚父组件）。
-  - 名字误导但**不是**“单个组件”可勾选项：`MSIX Packaging Tools`（`ComponentGroup.MSIX.Packaging`）等 `isUiGroup=True` 的分组项虽然依赖闭包更小（约 347 MiB），但按微软安装器代码它们不会出现在“单个组件”勾选列表里（只出现在工作负荷摘要树中），因此不作为清单答案。
-  - 另一个可勾选的 `C++ WinUI 应用开发工具`（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.Cpp`，同样位于“开发活动”）也包含官方 targets，但它额外依赖 ARM64/ARM64EC MSVC 与 UWP 工具、`Windows 11 SDK 26100` 等，增量下载约 **2,815.6 MiB（约 2.95 GB）**，**不是最小集合**，无需勾选。
-- **截图中已安装项无需重复操作**：`适用于 x64/x86 的 MSVC 生成工具(最新版)`、`用于 Windows 的 C++ CMake 工具`、`Windows 11 SDK (10.0.28000.2957)`、`.NET SDK`、`.NET` 各运行时等保持原状即可，既不用重复勾选也不用取消；不需要切到“工作负荷”页。
+- GUI「单个组件」页 `IndividualComponentsPageViewModel.GenerateComponentVMs` 调用 `IsVisible(includeGroups: false)`，**过滤掉 `isUiGroup=True` 的项**；在 GUI 里可见且能拉到 `Windows.Build` 的最小组件只有 `.NET WinUI 应用开发工具`（闭包含大量 C# 组件，实测用户截图中安装器右下角显示「要求的总空间 8.05 GB」）。
+- 官方命令行 `--add` / `.vsconfig` 导入走的是 `CommandLineUtilities.SelectPackagesAsync` → `TrySelectPackageAsync`：**该方法只查 `allSelectables`（所有 `Workload` + 所有 `Component`（含 `isUiGroup=True`）+ `Extension`），不检查 `IsUIGroup`**；选中后通过 `SelectAsync` 更新 `ISelectionHandler`，最终 `GetSelectedPackages(product)` 收集 `IsSelected` 项传给引擎 `ProductModifierOptions`（同样不检查 `IsUIGroup`）。因此可以直接用 `--add` 指定更干净的组件 ID，无需在 GUI「工作负荷」或「单个组件」里勾整组。
 
-在装好该组件的机器上：
+#### 首选（最小闭包、不带 C# 子组件）：官方 `setup.exe modify --add` 添加 `ComponentGroup.MSIX.Packaging`
+
+```powershell
+# 1. 先关闭所有已打开的 Visual Studio Installer 窗口（避免单实例互斥锁 DevdivInstallerUI 冲突）
+# 2. 在管理员 PowerShell 中执行（安装器本身会按微软正常流程处理权限/安装）：
+& "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify `
+  --installPath "C:\Program Files\Microsoft Visual Studio\18\Enterprise" `
+  --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive
+```
+
+- **ID 与类型**：`Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging`，`catalog.json` 中 **`type='Component'`（不是 `Workload`）**，直接依赖只有 `PackageGroup.MSIX.Shared`（非 Optional），`IncludeRecommended` 默认 `false`。
+- **实测只读预演验证**：运行 `setup.exe export --installPath <本机实例路径> --config <temp.vsconfig> --quiet --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging`（纯只读，只写临时 `.vsconfig`，不安装）退出码 `0`，日志只有 `Adding packages from --add` 而无 `Cannot find` 警告；生成的 `.vsconfig` 的 `components` 数组仅比基线多出这一项。对照测试中传 `PackageGroup.UWP.Common.Build`（`type=Group`）或 `Windows.Build`（`type=Vsix`）均报 `Cannot find package ... in product graph` 且不进入 `.vsconfig`（它们不在 `allSelectables`）。
+- **闭包内容（严格按当前机器已装集合与 `18.13.12501.278` 版本计算）**：
+  - 新增 **60 个包**，精确增量下载 **364,155,020 字节（347.29 MiB / 364.2 MB）**（约为 GUI 方案 1.87 GB 下载的 1/5；VS 界面「要求的总空间」还包含缓存/临时/回滚占用，具体数值以安装器执行时的 Plan 为准，但远低于 8.05 GB）。
+  - **闭包中所有 `type='Component'` 的包只有 `ComponentGroup.MSIX.Packaging` 自身这 1 个**，`type='Workload'` 的包为 **0 个**。也就是说安装后用户在「单个组件」的「安装详细信息」里不会看到 `.NET Framework 4.8 SDK`、C# Roslyn、ClickOnce、SQL CLR、图形编辑器、.NET 分析工具等子组件；已勾选的用户原有项（MSVC、CMake、SDK 28000、.NET 运行时等）不受影响。
+  - 闭包必需的 4 类官方文件包全部在列：`Windows.Build` VSIX（4.24 MiB）、`VC.MSBuild.v180.Base/X64/X86.UWP`、`Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi`。
+  - 如实说明闭包中额外附带的非构建核心项：最大项是 `PackageGroup.MSIX.Shared` 固定依赖带来的 `Microsoft.Net.CoreSDK.50`（.NET 5.0 SDK MSI，下载约 122.35 MiB），以及 `UWP.Common.Build` / MSIX 工具链附带的调试器 `CoreClr`/`OneCore` VSIX 与 `Windows.Tools` VSIX/MSI（合计约百余 MiB 下载）和一个 `Windows.SDK.BuildTools 26100` NuGet（约 21.5 MiB）。这些均由 VS Installer 官方解析、安装和登记，之后可以用 `setup.exe modify --installPath <同一路径> --remove Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 原路移除（关闭 VS Installer 窗口后执行）。
+
+#### 备选（只用图形界面、不想敲命令）：「单个组件」勾选 `.NET WinUI 应用开发工具`
+
+- 名称 `.NET WinUI 应用开发工具`（`zh-cn` 精确标题，类别 `开发活动`），ID `Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`，`isUiGroup` 未设置，在「单个组件」页可直接勾选。
+- 会连带 `.NET Framework 4.8 SDK`、`.NET Framework 4.7.2 目标包`、`C# 和 Visual Basic Roslyn 编译器`、`C# 和 Visual Basic`、`ClickOnce 发布`、`SQL Server 的 CLR 数据类型`、`Developer Analytics Tools`、`.NET 分析工具`、`文本模板转换`、NuGet 包管理器等子组件（自动依赖，不要手动取消，否则父组件回滚）；增量下载约 1,781.8 MiB，安装器预览「要求的总空间」达 **8.05 GB**（用户截图实测）。`C++ WinUI 应用开发工具`（`Component.WindowsAppSdkSupport.Cpp`）增量更大（下载约 2.82 GiB，还含 ARM64 编译器和 SDK 26100），同样不推荐。
+- 因为两者装完后官方 targets 文件路径完全相同（`MSBuild\Microsoft\WindowsXaml\v18.0\...`），所以 `ui/BNet-Patcher.WinUI.vcxproj` 的写法与 CMake / `build.ps1` 的文件存在性前置检查**对两种安装方式完全通用**。
+
+在装好上述任一项组件的机器上：
 
 - `ui/BNet-Patcher.WinUI.vcxproj` 按微软官方 WinUI 3 C++ 未打包桌面模板设置 `ApplicationType=Windows Store`、`ApplicationTypeRevision=10.0`、`AppContainerApplication=false`、`AppxPackage=false`、`WindowsPackageType=None`、`DesktopCompatible=true`（另设 `MinimalCoreWin=false`、`UseWinUI=true`、`WinUISDKReferences=false`、`EnableMsixTooling=false`）。
 - 官方 `Microsoft.Cpp.Common.props` 因 `WindowsStoreApp=true` 导入官方 `Microsoft.Cpp.AppContainerApplication.props`，自动将 `TargetPlatformIdentifier` 设为 `UAP`，并把 `_CppCommonExtensionTargets` 设为 `$(MSBuildExtensionsPath)\Microsoft\WindowsXaml\v$(VisualStudioVersion)\Microsoft.Windows.UI.Xaml.Cpp.targets`；随后官方 `Microsoft.CppCommon.targets` 自动 `<Import>` 该文件。
@@ -142,7 +159,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 ### 3.2 CMake 与脚本入口（配置阶段硬检查）
 
 - 标准入口不变：`& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。
-- `build.ps1` 和 `CMakeLists.txt` 都会**前置检查**当前 VS 安装中是否存在官方 `Microsoft.Windows.UI.Xaml.CPP.Targets` 与 `Application Type\Windows Store\10.0\Default.props`。缺失时立即给出中文/英文明确错误，指出只需在“单个组件”勾选 `.NET WinUI 应用开发工具`，以非零退出码终止，**不下载、不安装 VS 组件、不回退自写 targets**。
+- `build.ps1` 和 `CMakeLists.txt` 都会**前置检查**当前 VS 安装中是否存在官方 `Microsoft.Windows.UI.Xaml.CPP.Targets` 与 `Application Type\Windows Store\10.0\Default.props`。缺失时立即给出中文/英文明确错误（首选 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 最小闭包命令，GUI 备选 `.NET WinUI 应用开发工具` 及其 8 GB 体积提示），以非零退出码终止，**不下载、不安装 VS 组件、不回退自写 targets**。
 - CMake 配置阶段执行一次 MSBuild `Restore`（获取 Foundation 头文件与 `Bootstrap.lib` 以编译 `bnp_bootstrap_tests`）。
 - Ninja 自定义命令通过 `cmake/RunMsBuild.cmake` 运行 MSBuild `Restore` 和 `Build`：完整 stdout/stderr 保存到 `build/native/winui-logs/`，成功时只打印摘要行，失败时完整输出日志并让构建失败。
 - `cmake/StageWinUiApp.cmake` 使用**允许列表**重建干净的 `build/native/app/` 目录（只复制 `BNet-Patcher.exe`、`Bootstrap.dll`、两个 `.xbf`、`BNet-Patcher.pri`，加上 x86 插件和签名包），同时把运行所需的同名文件同步到 `build/native/` 根目录供直接运行。中间 `.winmd`、`.pdb` 和 WebView2 副本留在 `winui-bin/`，不进入 `app/`。
@@ -213,12 +230,13 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 **本轮（删除 `NativeXaml.targets`、切换官方 MSBuild C++ XAML targets 与官方中文产品名）证据与边界**：
 
-- **前置拦截实测（符合预期）**：本机尚未在 VS 中勾选 `.NET WinUI 应用开发工具`（程序与测试均不擅自修改用户 VS 安装）。实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出精确组件名称、组件 ID 和预期文件路径，不会回退自写编排。
+- **前置拦截实测（符合预期）**：本机尚未在 VS 中安装官方 XAML targets 组件（程序与测试均不擅自修改用户 VS 安装；用户曾在 GUI 预览中查看 `.NET WinUI 应用开发工具`，发现其带出 C# 组件且预览总空间达 8.05 GB 后未执行安装）。实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出预期文件路径和安装方式，不会回退自写编排。
+- **只读 `setup.exe export` 预演验证 `--add` 行为**：用 `.NET ProcessStartInfo.ArgumentList` 正确传递含空格路径参数运行 `setup.exe export`（纯只读，退出码 `0`），确认 `--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging` 会写入 `.vsconfig` 的 `components` 且无 `Cannot find` 警告，而 `--add PackageGroup.UWP.Common.Build`（`type=Group`）与 `--add Windows.Build`（`type=Vsix`）均记 Warning 并不写入 `.vsconfig`。
 - **官方 targets 真实编译验证（隔离沙箱模拟组件已安装路径，不写入系统 VS 目录）**：从 `catalog.json` 对应微软官方 CDN payload 下载并提取 `Windows.Build` VSIX、`VC.MSBuild.v180.Base/X64/X86.UWP` VSIX 与 `VC_CRT.Desktop.Appx.140.msi`（含外置 CAB）到 Temp 沙箱，仅在命令行通过标准 MSBuild 全局属性 `-p:VCTargetsPath`、`-p:_CppCommonExtensionTargets`（指向沙箱内微软官方未修改的 `v18.0\Microsoft.Windows.UI.Xaml.CPP.Targets`）、`-p:SDKExtensionDirectoryRoot` 模拟组件已安装后的文件位置，其余 MSBuild 参数与 `cmake/RunMsBuild.cmake` 完全一致，直接编译仓库真实 `ui/BNet-Patcher.WinUI.vcxproj`：
   - 清空 `winui-obj`/`winui-bin` 后从零 Release 构建：`Restore` 与 `Build` 均退出码 `0`，`/W4` 下 **0 警告、0 错误**；随后运行未修改的 `cmake/StageWinUiApp.cmake` 生成真实 `build/native/app/` 与 `build/native/` 输出。
   - 独立 Debug 构建（`Configuration=Debug`、`MultiThreadedDebug`）：`Restore` 与 `Build` 均退出码 `0`，**0 警告**；暂存到独立目录验证通过（测试后清理临时目录）。
 - **单元与策略测试**：在隔离目录以 `-DBNP_BUILD_APP=OFF` 编译最新 `bnp_core`（含新的 `product.cpp` 中文名与 `test_main.cpp` 新断言），CTest **3/3 通过**（`bnp_unit_tests`、`bnp_native_injection`、`bnp_native_policy`）；`bnp_bootstrap_tests.exe` 直接运行通过。`product.cpp` 中所有中文显示名与类型词另经 Python 脚本与战网官方缓存 `strings['zhCN']` 值做逐字相等比对，全部精确命中。
-- **尚待用户安装组件后补跑的一步**：用户在 VS Installer“单个组件”安装 `.NET WinUI 应用开发工具` 后，直接运行 `scripts\build.ps1 -Configuration Release` 即可走无任何沙箱参数的标准 Ninja + `RunMsBuild.cmake` + CTest 4/4 全链路；这一步在组件未安装前本机无法按标准路径执行。
+- **尚待用户安装组件后补跑的一步**：用户通过上述推荐 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging`（或 GUI 的 `.NET WinUI 应用开发工具`）安装官方 targets 后，直接运行 `scripts\build.ps1 -Configuration Release` 即可走无任何沙箱参数的标准 Ninja + `RunMsBuild.cmake` + CTest 4/4 全链路；这一步在组件未安装前本机无法按标准路径执行。
 
 **上一轮（`NativeXaml` 时期）历史证据（仅作参考，非本轮标准入口结果）**：当时 `scripts/build.ps1` Release 与独立 Debug 构建成功、CTest 4/4 通过、二次 Ninja 构建跳过 MSBuild。
 
@@ -266,7 +284,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 7. 构建与复现命令
 
-前置条件：先在 Visual Studio Installer → 当前实例“修改” → “单个组件”页勾选 **`.NET WinUI 应用开发工具`**（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`，类别“开发活动”）并完成安装。
+前置条件：先安装微软官方 C++ XAML targets（推荐执行 3.1 节中的 `setup.exe modify ... --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 最小闭包命令，或在「单个组件」页勾选 `.NET WinUI 应用开发工具`）。
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release

@@ -128,10 +128,14 @@ if(BNP_BUILD_APP)
             "Microsoft official MSBuild C++ XAML targets are not installed in this Visual Studio instance "
             "(expected MSBuild/Microsoft/WindowsXaml/v*/Microsoft.Windows.UI.Xaml.CPP.Targets and "
             "MSBuild/Microsoft/VC/v*/Application Type/Windows Store/10.0/Default.props under ${_bnp_vs_install_dir}).\n"
-            "Open Visual Studio Installer -> Modify -> Individual components (单个组件), check the single item "
-            "'.NET WinUI 应用开发工具' (component ID: Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp, "
-            "category '开发活动'), and click Modify. This project uses Microsoft's official XAML targets only; "
-            "custom NativeXaml.targets orchestration has been removed and is not used as a fallback.")
+            "Recommended minimal-closure install via Microsoft's official installer (close any open VS Installer window first):\n"
+            "  \"C:/Program Files (x86)/Microsoft Visual Studio/Installer/setup.exe\" modify --installPath \"${_bnp_vs_install_dir}\" "
+            "--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive\n"
+            "(component type is Component, not Workload; ~347 MiB download closure; does not pull C# Roslyn, .NET 4.8 SDK or ClickOnce).\n"
+            "GUI-only alternative: Visual Studio Installer -> Modify -> Individual components (单个组件), check "
+            "'.NET WinUI 应用开发工具' (Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp), noting it pulls many C#/.NET "
+            "sub-components (~8 GB preview space). This project uses Microsoft's official XAML targets only; custom "
+            "NativeXaml.targets orchestration has been removed and is not used as a fallback.")
     endif()
 
     set(BNP_WINUI_PROJ "${CMAKE_CURRENT_SOURCE_DIR}/ui/BNet-Patcher.WinUI.vcxproj")
