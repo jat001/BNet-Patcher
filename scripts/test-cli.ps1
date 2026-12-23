@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$AgentPath = '',
     [switch]$RequireLocalBaseline
 )

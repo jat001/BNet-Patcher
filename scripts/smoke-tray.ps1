@@ -1,4 +1,4 @@
-param([switch]$RequireLocalBaseline, [string]$AppDirectory = '', [string]$OutputDirectory = '')
+﻿param([switch]$RequireLocalBaseline, [string]$AppDirectory = '', [string]$OutputDirectory = '')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
