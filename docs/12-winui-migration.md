@@ -141,6 +141,17 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 - 会连带 `.NET Framework 4.8 SDK`、`.NET Framework 4.7.2 目标包`、`C# 和 Visual Basic Roslyn 编译器`、`C# 和 Visual Basic`、`ClickOnce 发布`、`SQL Server 的 CLR 数据类型`、`Developer Analytics Tools`、`.NET 分析工具`、`文本模板转换`、NuGet 包管理器等子组件（自动依赖，不要手动取消，否则父组件回滚）；增量下载约 1,781.8 MiB，安装器预览「要求的总空间」达 **8.05 GB**（用户截图实测）。`C++ WinUI 应用开发工具`（`Component.WindowsAppSdkSupport.Cpp`）增量更大（下载约 2.82 GiB，还含 ARM64 编译器和 SDK 26100），同样不推荐。
 - 因为两者装完后官方 targets 文件路径完全相同（`MSBuild\Microsoft\WindowsXaml\v18.0\...`），所以 `ui/BNet-Patcher.WinUI.vcxproj` 的写法与 CMake / `build.ps1` 的文件存在性前置检查**对两种安装方式完全通用**。
 
+#### “最小依赖”的精确口径与干净系统边界（勿混用）
+
+- **347 MiB 只是“本机增量”不是“独立完整闭包”**：上述 60 包 / 347.29 MiB 是假设机器上**已经装有** MSVC x64 编译工具、CMake/Ninja、MSBuild.exe、CoreEditor/MinShell 以及完整 Windows 11 SDK（本机为 `10.0.28000`）后新增的包数与下载量。
+- **干净系统只装 VS Installer + `MSIX.Packaging` 不能构建本项目**：把已装包集合置为空集重新计算其完整非 Optional 闭包，得到 207 个包、payload 下载约 794.7 MiB（约 0.83 GB），且该闭包内：
+  - 没有任何 MSVC 编译器包（`VC.Tools` 数量为 0，没有 `cl.exe`/`link.exe`/MSVC 头文件；只有 MSBuild 的 C++ 任务扩展 `VC.MSBuild.v180.Base`）；
+  - 没有任何 CMake / Ninja 包；
+  - 没有任何完整 Windows SDK 本体安装包（`Win11SDK`/`Win10SDK` 数量为 0，缺少 `Include`/`Lib`/`UnionMetadata`；只有含 `makepri.exe` 等工具的 `Windows.SDK.BuildTools` NuGet）；
+  - 不含完整 `MSBuild.exe` 主程序包（`Microsoft.Component.MSBuild` 不在闭包中）。
+- **干净系统下要构建本项目的完整官方组件组合**（按空实例非 Optional 并集闭包精确去重）：基础工具链 `VC.Tools.x86.x64` + `Windows11SDK.28000` + `Component.MSBuild` + `VC.CMake.Project` 本身需 103 包、约 1.14 GiB（1,144.7 MiB）下载；再叠加 `ComponentGroup.MSIX.Packaging` 后的**并集闭包**合计 **299 个包、约 1.80 GiB（1,799.7 MiB）** 下载（其中叠加 targets 补丁相对干净基础工具链新增约 196 包、655 MiB，因为基础 VS 组件在空系统也需补齐）。
+- **“最小”的严格含义**：在**能通过 `setup.exe modify --add`（或 `--config`）被官方选择器接受（属于 `allSelectables`）的所有 `Workload` 和 `Component` 根节点中**（本机已装基础上闭包含 `Windows.Build` 者全部遍历排序），`ComponentGroup.MSIX.Packaging` 严格排名第一（347.3 MiB）；第二名是 `ComponentGroup.Maui.Windows`（493.8 MiB，无关 MAUI 组件），其后是 1 GiB 以上的 UWP 组。数学原因：`Windows.Build` 的非 Optional 父包只有 4 个，其中 `Vsix` 类型 `DesktopBridge.Build` 和 `Group` 类型 `PackageGroup.UWP.Common.Build` 均不被 `--add` 接受（实测 `Cannot find`），余下两个 UWP VC 大组闭包都超过 1.3 GiB。若彻底脱离 `--add` 白名单、直接调用底层 Setup Engine 接口塞入 `PackageGroup.UWP.Common.Build`（`type=Group`），理论上本机增量可压到 34 包 / 181.2 MiB，但那不属于微软公开命令行接口用法，且仍只适用于已装基础工具链的机器，本项目不采用该做法。
+
 在装好上述任一项组件的机器上：
 
 - `ui/BNet-Patcher.WinUI.vcxproj` 按微软官方 WinUI 3 C++ 未打包桌面模板设置 `ApplicationType=Windows Store`、`ApplicationTypeRevision=10.0`、`AppContainerApplication=false`、`AppxPackage=false`、`WindowsPackageType=None`、`DesktopCompatible=true`（另设 `MinimalCoreWin=false`、`UseWinUI=true`、`WinUISDKReferences=false`、`EnableMsixTooling=false`）。
