@@ -2,7 +2,7 @@
 
 日期：2026-12-22。
 
-状态：原生内存引擎迁移已于 2026-12-23 完成并通过本轮测试，详见 `11-native-engine-migration.md`；WinUI 3 迁移尚未实施。本文保留架构复核和决策过程。当前代码已移除 Frida 和 JavaScript，主程序与 x86 插件合计约 0.87 MiB。
+状态：原生内存引擎与 WinUI 3 共享 Runtime 迁移均已于 2026-12-23 完成并通过本轮测试，实现与实测见 `11-native-engine-migration.md` 和 `12-winui-migration.md`。本文保留架构复核和决策过程，下面第 7 节预算表补充了最终实测行。当前代码已移除 Frida 和 JavaScript。
 
 ## 1. 已确认的新决策
 
@@ -185,8 +185,9 @@ XAML 编译可能产生 PRI/XBF 等资源文件。因此新目标应表述为“
 | 当前 Frida + Win32 EXE | 实测 **99.33 MiB** |
 | 仅 Frida 初始化 | 实测 **98.80 MiB** |
 | 参考 CNWoW_Patcher | 实测 **188.5 KiB**，功能与复杂度不同 |
-| 原生控制器 + x86 插件，暂保留 Win32 | 目标 **数 MiB**，尚未构建验证 |
-| 原生引擎 + WinUI 3，共享 Runtime | 应用自有目录研究预算 **约 2–8 MiB**，尚未构建验证 |
+| 原生控制器 + x86 插件 + Win32 开发版（已实现过） | 实测合计 **913,920 字节，约 0.87 MiB** |
+| 原生引擎 + WinUI 3，共享 Runtime（研究预算） | 应用自有目录研究预算 **约 2–8 MiB** |
+| **原生引擎 + WinUI 3，共享 Runtime（最终实测）** | **`build/native/app/` 完整 7 文件合计 1,637,097 字节，约 1.561 MiB**（含插件、XBF/PRI、Bootstrap.dll 和签名包；不含共享 Runtime） |
 
 这些预算是后续原型的测量目标，不是当前成果，也不是虚构的发布承诺。188 KiB 不应作为硬指标；为了压到该尺寸而手写复杂机器码或移除必要校验，会损害可靠性。
 
@@ -200,7 +201,7 @@ XAML 编译可能产生 PRI/XBF 等资源文件。因此新目标应表述为“
 
 不使用 UPX 等方式掩盖真实结构，也不以压缩安装包大小冒充运行目录大小。
 
-## 8. 后续实施时的代码影响（尚未执行）
+## 8. 后续实施时的代码影响（已执行完毕，实际结果见 `12-winui-migration.md`）
 
 预计保留：产品发现、策略、版本适配、设置、日志、状态和大部分 Controller。
 
@@ -224,7 +225,7 @@ WinUI 可以删除现有约 250–350 行窗口注册、消息转发和手工布
 4. 验证早期、晚附加、暂停、正常退出、控制器崩溃、Agent 崩溃和重启。
 5. 原生等价性通过后再删除 Frida 和 JS。
 
-### B. 再替换 UI
+### B. 再替换 UI（已完成，见 `12-winui-migration.md`）
 
 1. 建立最小 C++/WinRT WinUI 3 共享 Runtime 应用并测量真实输出。
 2. 接入现有状态快照，实现响应式可调整窗口和原生托盘。
@@ -248,13 +249,10 @@ WinUI 可以删除现有约 250–350 行窗口注册、消息转发和手工布
 - [Microsoft Learn：分发未打包的 WinUI 3 应用](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/unpackage-winui-app)
 - [Microsoft Learn：Windows App SDK 部署概览](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/deploy-overview)
 
-## 11. 仍需原型回答的问题
+## 11. 仍需原型回答的问题（2026-12-23 更新）
 
-本轮没有创建新原型，因此以下问题保持开放：
+截至 2026-12-23，WinUI 最小输出集合、PRI/XBF 外置可行性、静态 VC Runtime 导入表和原生钩子多线程生命周期均已实测回答（见 `11-native-engine-migration.md` 与 `12-winui-migration.md`）。仍保持开放的是：
 
-- x86 Detours 插件的实际静态大小和三个包装函数的调用约定细节；
-- x64 → x86 注入在不同系统补丁版本上的导出解析和错误恢复；
-- WinUI 3 C++ 共享 Runtime 应用的最小真实输出文件集合及大小；
-- PRI/XBF 是否适合嵌入，还是应作为小型应用目录中的明确资源文件；
-- 使用静态或动态 VC Runtime 对大小和额外依赖的影响；
-- 原生钩子在 Agent 多线程环境下的活动调用排空时间和崩溃恢复表现。
+- 物理未安装共享 Runtime 机器上的最终弹窗与分发体验（逻辑与真实失败 HRESULT 已测）；
+- x64 → x86 注入与原生钩子在未来不同系统补丁、未来 Agent 版本和更多杀软环境下的兼容性；
+- 真实战网会话自然有效输出与长期更新稳定性。

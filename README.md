@@ -2,14 +2,30 @@
 
 BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘工具，目标是恢复战网中的完整语言列表。语言包的安装、移除，以及文本和语音语言的选择，仍全部通过战网原生界面完成。
 
-> **当前仍在开发中。** 开发版已具备轻量原生内存保护、只读扫描与托盘状态显示，主程序和 x86 Agent 插件合计约 0.87 MiB，不再包含 Frida 或 JavaScript。尚未发布通过验收的正式 Windows 托盘程序。仓库中的 `prototype/` 是研究原型，不是面向最终用户的安装包。
+> **当前仍在开发中。** 开发版已具备全 C++ 原生内存保护、WinUI 3 状态窗口（共享 Windows App SDK 1.8 Runtime）、只读扫描和原生托盘，不再包含 Frida 或 JavaScript。尚未发布通过验收的正式 Windows 托盘程序。仓库中的 `prototype/` 是研究原型，不是面向最终用户的安装包。
+
+## 运行依赖与目录（正式版）
+
+- 需要系统已安装共享 **`Microsoft.WindowsAppRuntime.1.8` x64 Runtime**（最低框架版本 `8000.616.304.0`）。程序不自带完整 WinUI 框架，缺少 Runtime 时会显示明确错误并退出，不会自动下载、安装或请求 UAC。
+- 程序采用小型便携目录：除 EXE 外还包含 `agent-hook-x86.dll`、本地引导文件 `Microsoft.WindowsAppRuntime.Bootstrap.dll`、WinUI 资源（`App.xbf`、`MainWindow.xbf`、`BNet-Patcher.pri`）和 `signatures/`。当前完整静态发布目录实测约 **1.56 MiB**；复制或移动时请携带整个目录内容，不要只复制单个 EXE。
+- MSVC C++ 运行库静态链接，无需另行安装 VC Redist；系统内置 UCRT 即可。
 
 ## 使用方式（正式版）
 
-1. 将程序放在可写的文件夹中并运行，无需安装 Windows 服务。
+1. 将完整应用目录放在可写的文件夹中并运行 `BNet-Patcher.exe`，无需安装 Windows 服务。
 2. 正常启动并登录战网，在游戏的语言设置中安装、移除或选择语言。
-3. 单击托盘图标查看 Agent 和各游戏的保护状态；右键图标打开菜单。
+3. 单击托盘图标查看 Agent 和各游戏的保护状态；右键图标打开菜单。状态窗口可调整大小并适配 DPI，关闭窗口只会隐藏到托盘。
 4. 如不再需要保护，可从菜单暂停或退出。停止保护后，后续战网更新可能重新应用官方语言限制。
+
+## 从源码构建开发版
+
+需要安装 MSVC C++ 工具集（本机为 Visual Studio 18 `v145`）和 Windows 10/11 SDK（`10.0.22000.0` 及以上），首次构建需要访问 NuGet 还原构建依赖：
+
+```powershell
+& .\scripts\build.ps1 -Configuration Release
+```
+
+构建产物位于 `build/native/`，其中 `build/native/app/` 是按允许列表整理的干净发布目录。构建方式与依赖说明见 `docs/12-winui-migration.md`。
 
 程序默认手动启动，可在设置中改为登录 Windows 后启动。设置、日志、状态和备份均保存在程序所在目录。
 
@@ -36,7 +52,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 
 ## 当前验证进度
 
-开发版已改用全 C++ 原生 Agent 插件，主程序与插件合计约 0.87 MiB。单元测试、跨位数注入、原生策略、只读命令行检查和暂停态托盘测试已通过。真实 Agent 早期解析中，Retail 与 Titan 的对象层保护均已生效：Titan 为固定 10 语言，Retail 保留自身 11 语言。晚附加加载卸载和控制器崩溃后的看门狗恢复也已通过。
+开发版已改用全 C++ 原生 Agent 插件和 C++/WinRT WinUI 3 共享 Runtime 界面，干净发布目录实测约 **1.56 MiB**（其中主程序与 x86 插件合计约 1.17 MiB）。单元测试、跨位数注入（含连续 20 次）、原生策略、Runtime 初始化成功/失败路径、只读命令行检查和 WinUI 托盘/UIA/DPI/缩放/单实例冒烟测试已通过（PowerShell 7 与 Windows PowerShell 5.1 下均通过）。真实 Agent 早期解析中，Retail 与 Titan 的对象层保护均已生效：Titan 为固定 10 语言，Retail 保留自身 11 语言。晚附加加载卸载和控制器崩溃后的看门狗恢复也已在 WinUI 构建下重新通过。
 
 只读发现器已在本机正确识别 6 个 WoW 安装：Retail 与 Titan 为中国客户端，Classic、Era、Anniversary 与 Forever 为全球版并保持跳过。受检查的游戏构建信息和官方 Product Config 均未变化；Agent 自身可能更新 `product.db`，前后六产品的版本、区域、已安装语言和配置语义比较一致。
 

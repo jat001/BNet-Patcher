@@ -19,9 +19,9 @@ $smoke = Join-Path $build "test-output\$smokeName"
 Remove-Item $smoke -Recurse -Force -ErrorAction SilentlyContinue
 New-Item $smoke -ItemType Directory -Force | Out-Null
 $exe = Join-Path $smoke 'BNet-Patcher.exe'
-Copy-Item (Join-Path $build 'BNet-Patcher.exe') $exe
-Copy-Item (Join-Path $build 'agent-hook-x86.dll') (Join-Path $smoke 'agent-hook-x86.dll')
-Copy-Item (Join-Path $build 'signatures') (Join-Path $smoke 'signatures') -Recurse
+$appSource = Join-Path $build 'app'
+if (-not (Test-Path (Join-Path $appSource 'BNet-Patcher.exe'))) { throw 'Build the WinUI application first.' }
+Copy-Item (Join-Path $appSource '*') $smoke -Recurse -Force
 @'
 {
   "schema_version": 1,
@@ -59,7 +59,7 @@ try {
     if ($EarlyAttach) {
         for ($i = 0; $i -lt 100; ++$i) {
             if (Test-Path $statePath) {
-                try { $state = Get-Content $statePath -Raw | ConvertFrom-Json } catch { $state = $null }
+                try { $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $state = $null }
                 if ($state -and $state.agent.status -eq 'not_running' -and $state.products.Count -eq 6) { break }
             }
             Start-Sleep -Milliseconds 100
@@ -72,7 +72,7 @@ try {
     $ready = $false
     for ($i = 0; $i -lt 200; ++$i) {
         if (Test-Path $statePath) {
-            try { $state = Get-Content $statePath -Raw | ConvertFrom-Json } catch { $state = $null }
+            try { $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $state = $null }
             if ($state) {
                 if ($state.agent.status -eq 'error' -or $state.agent.status -eq 'unsupported') {
                     throw "Native Agent attach failed: $($state.agent.status) / $($state.error)"
@@ -91,7 +91,7 @@ try {
     if (-not $ready) { throw 'Native Agent did not become ready.' }
     if ($EarlyAttach) {
         for ($i = 0; $i -lt 100; ++$i) {
-            $state = Get-Content $statePath -Raw | ConvertFrom-Json
+            $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
             if (@($state.products | Where-Object status -eq 'protected').Count -eq 2) { break }
             if ($state.agent.status -eq 'error' -or @($state.products | Where-Object status -eq 'error').Count) {
                 throw "Early native protection reported an error: $($state.error)"
@@ -106,9 +106,9 @@ try {
     } else {
         Start-Sleep -Seconds 2
     }
-    $state = Get-Content $statePath -Raw | ConvertFrom-Json
+    $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($state.agent.status -ne 'attached') { throw "Native Agent state regressed: $($state.agent.status) / $($state.error)" }
-    $records = @(Get-Content (Join-Path $smoke 'logs\bnet-patcher.log') | ForEach-Object { $_ | ConvertFrom-Json })
+    $records = @(Get-Content (Join-Path $smoke 'logs\bnet-patcher.log') -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json })
     if (@($records | Where-Object event -in @('agent_session_error', 'product_hook_error', 'agent_attach_error')).Count) {
         throw 'The native hook reported an attach, script, or product error.'
     }
@@ -129,7 +129,7 @@ try {
         $replacementReady = $false
         for ($i = 0; $i -lt 150; ++$i) {
             if (Test-Path $statePath) {
-                try { $state = Get-Content $statePath -Raw | ConvertFrom-Json } catch { $state = $null }
+                try { $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $state = $null }
                 if ($state -and $state.agent.status -eq 'error') {
                     throw "Replacement controller failed after watchdog cleanup: $($state.error)"
                 }
@@ -142,7 +142,7 @@ try {
         }
         if (-not $replacementReady) { throw 'Replacement controller did not attach after watchdog cleanup.' }
         Start-Sleep -Milliseconds 500
-        $state = Get-Content $statePath -Raw | ConvertFrom-Json
+        $state = Get-Content $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
     }
     $trayWindow = [BnpAgentSmoke.Native]::FindWindow('BNet-Patcher.MessageWindow', 'BNet-Patcher')
     if ($trayWindow -eq [IntPtr]::Zero) { throw 'Tray window not found for detach test.' }

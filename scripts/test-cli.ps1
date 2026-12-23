@@ -31,8 +31,8 @@ $scan = Invoke-Bnp 'scan' @(
     '--cache', (Join-Path $agentRoot 'data\cache'),
     '--output', $scanFile
 )
-if ($scan.ExitCode -ne 0) { throw "Read-only scan failed: $(Get-Content $scan.Stderr -Raw)" }
-$document = Get-Content $scanFile -Raw | ConvertFrom-Json
+if ($scan.ExitCode -ne 0) { throw "Read-only scan failed: $(Get-Content $scan.Stderr -Raw -Encoding UTF8)" }
+$document = Get-Content $scanFile -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not $document.read_only) { throw 'The scan did not identify itself as read-only.' }
 if ($RequireLocalBaseline) {
     $expected = @{
@@ -73,7 +73,7 @@ if ($missing.ExitCode -eq 0) { throw 'Missing verify-agent input was accepted.' 
 $verified = $false
 if ($AgentPath) {
     $verify = Invoke-Bnp 'verify' @('--verify-agent', $AgentPath, (Join-Path $build 'signatures'))
-    if ($verify.ExitCode -ne 0) { throw "Agent verification failed: $(Get-Content $verify.Stderr -Raw)" }
+    if ($verify.ExitCode -ne 0) { throw "Agent verification failed: $(Get-Content $verify.Stderr -Raw -Encoding UTF8)" }
     $verified = $true
 }
 [PSCustomObject]@{

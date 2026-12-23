@@ -1,0 +1,65 @@
+#pragma once
+
+#include "controller.hpp"
+#include "settings.hpp"
+#include "tray.hpp"
+
+#include <Windows.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace bnp {
+
+struct UiSessionCallbacks {
+    std::function<void()> showWindow;
+    std::function<void()> exitWindow;
+};
+
+// Pure Win32 + Controller session state. All public methods are called on the UI thread.
+class UiSession {
+public:
+    UiSession(HINSTANCE instance, std::filesystem::path directory, std::filesystem::path executablePath,
+        Settings settings, UiSessionCallbacks callbacks);
+    ~UiSession();
+    UiSession(const UiSession&) = delete;
+    UiSession& operator=(const UiSession&) = delete;
+
+    bool start(std::string& error);
+    void shutdown();
+    void requestExit();
+    void tick();
+
+    AppSnapshot snapshot() const;
+    bool exiting() const { return exiting_; }
+    bool paused() const;
+    bool launchAtLogin() const { return settings_.launchAtLogin; }
+    std::string startupError() const { return startupError_; }
+
+    void setOwnerWindow(HWND window) { ownerWindow_ = window; }
+    void showStatus();
+    void requestRescan();
+    void togglePause();
+    void toggleStartup();
+    void openSettings();
+    void openLogs();
+
+private:
+    void openPath(const std::filesystem::path& path);
+    HWND messageOwner() const;
+
+    HINSTANCE instance_;
+    std::filesystem::path directory_;
+    std::filesystem::path executablePath_;
+    Settings settings_;
+    UiSessionCallbacks callbacks_;
+    std::unique_ptr<Controller> controller_;
+    std::unique_ptr<TrayApp> tray_;
+    HWND ownerWindow_ = nullptr;
+    bool exiting_ = false;
+    bool shutdownDone_ = false;
+    std::string startupError_;
+};
+
+} // namespace bnp

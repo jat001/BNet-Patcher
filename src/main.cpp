@@ -1,16 +1,18 @@
-#include "controller.hpp"
 #include "adapter.hpp"
+#include "bootstrap.hpp"
 #include "logger.hpp"
 #include "settings.hpp"
 #include "tray.hpp"
+#include "ui_host.hpp"
 #include "utility.hpp"
 
 #include <Windows.h>
 #include <Shellapi.h>
+#include <MddBootstrap.h>
 
 #include <filesystem>
-#include <iostream>
 #include <string>
+#include <vector>
 
 namespace bnp {
 namespace {
@@ -74,6 +76,16 @@ int verifyCommand(const std::vector<std::wstring>& arguments, const std::filesys
     return 0;
 }
 
+void notifyExistingInstance() {
+    HWND existing = nullptr;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        existing = FindWindowW(L"BNet-Patcher.MessageWindow", L"BNet-Patcher");
+        if (existing) break;
+        Sleep(100);
+    }
+    if (existing) SendNotifyMessageW(existing, WM_SHOW_STATUS_MESSAGE, 0, 0);
+}
+
 } // namespace
 } // namespace bnp
 
@@ -86,6 +98,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const auto executable = bnp::executablePath();
     if (executable.empty()) return bnp::reportError("无法确定程序所在目录。");
     const auto directory = executable.parent_path();
+
+    // Read-only CLI diagnostics run before single-instance, WinUI and Runtime bootstrap.
     if (arguments.size() > 1 && arguments[1] == L"--scan") {
         bnp::prepareCommandConsole();
         return bnp::scanCommand(arguments, directory);
@@ -98,33 +112,35 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\BNet-Patcher.SingleInstance");
     if (!mutex) return bnp::reportError("无法创建单实例互斥体。");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        const HWND existing = FindWindowW(L"BNet-Patcher.MessageWindow", L"BNet-Patcher");
-        if (existing) SendNotifyMessageW(existing, WM_APP + 2, 0, 0);
+        bnp::notifyExistingInstance();
         CloseHandle(mutex);
         return 0;
     }
+
     std::string error;
     if (!bnp::ensurePortableDirectories(directory, error)) {
+        ReleaseMutex(mutex);
         CloseHandle(mutex);
         return bnp::reportError("程序目录不可写（" + error + "）。请将程序放在可写目录中；程序不会自动请求管理员权限。");
     }
     auto loaded = bnp::loadSettings(directory);
     if (!loaded.error.empty()) {
+        ReleaseMutex(mutex);
         CloseHandle(mutex);
         return bnp::reportError("设置加载失败：" + loaded.error);
     }
+
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    int exitCode = 0;
-    {
-        bnp::TrayApp app(instance, executable, loaded.settings);
-        if (!app.initialize(error)) {
-            exitCode = bnp::reportError("程序初始化失败：" + error);
-        } else if (!error.empty()) {
-            bnp::Logger logger(directory / L"logs", loaded.settings.logMaximumBytes, loaded.settings.logRetainedFiles);
-            logger.log("startup_setting_error", {{"code", error}});
-        }
-        if (exitCode == 0) exitCode = app.run();
+
+    const auto bootstrap = bnp::initializeAppRuntime(&MddBootstrapInitialize2, true);
+    if (!bootstrap.initialized) {
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 1;
     }
+
+    const int exitCode = bnp::runWinUiHost(instance, loaded.settings, directory, executable);
+    MddBootstrapShutdown();
     ReleaseMutex(mutex);
     CloseHandle(mutex);
     return exitCode;

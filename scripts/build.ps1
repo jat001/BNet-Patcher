@@ -42,10 +42,21 @@ $ninja = Join-Path $installation.FullName 'Common7\IDE\CommonExtensions\Microsof
 if (-not (Test-Path $ninja)) { $ninja = (Get-Command ninja -ErrorAction Stop).Source }
 $ctest = Join-Path (Split-Path $cmake -Parent) 'ctest.exe'
 
+$msbuild = Join-Path $installation.FullName 'MSBuild\Current\Bin\MSBuild.exe'
+if (-not (Test-Path $msbuild)) { throw "MSBuild.exe not found at $msbuild" }
+$vcRoot = Join-Path $installation.FullName 'MSBuild\Microsoft\VC'
+$vcVersionDir = Get-ChildItem $vcRoot -Directory |
+    Where-Object { $_.Name -match '^v\d+$' } | Sort-Object Name -Descending | Select-Object -First 1
+$platformToolsetDir = Join-Path $vcVersionDir.FullName 'Platforms\x64\PlatformToolsets'
+$platformToolset = (Get-ChildItem $platformToolsetDir -Directory | Select-Object -First 1).Name
+if (-not $platformToolset) { throw 'Could not determine MSVC PlatformToolset directory.' }
+
 $build = Join-Path $root 'build\native'
 & $cmake -S $root -B $build -G Ninja `
     "-DCMAKE_MAKE_PROGRAM=$ninja" `
     "-DCMAKE_BUILD_TYPE=$Configuration" `
+    "-DBNP_MSBUILD_EXE=$msbuild" `
+    "-DBNP_PLATFORM_TOOLSET=$platformToolset" `
     '-DBUILD_TESTING=ON'
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed: $LASTEXITCODE" }
 & $cmake --build $build --config $Configuration

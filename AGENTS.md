@@ -11,10 +11,10 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 - 设计已确认，可独立完成的核心技术研究已完成。
 - 原生内存引擎迁移已完成：x64 C++ 控制器、x86 C++ Agent 插件和静态 Detours，Frida 与 JavaScript 已移除。
 - 真实 Agent 早期对象层、多 CN 产品、晚附加加载卸载和控制器崩溃恢复已验证；真实自然有效输出和正式发布门槛仍未完成。
-- 当前主构建目录为 `build/native/`；实现与测试证据见 `docs/11-native-engine-migration.md`。
-- WinUI 3/C++ WinRT 共享 Runtime 迁移尚未开始；提交 `2ece858` 的旧 Frida 构建仅作回退。
+- 当前主构建目录为 `build/native/`；内存引擎实现与测试见 `docs/11-native-engine-migration.md`，WinUI 3 实现、体积与测试见 `docs/12-winui-migration.md`。
+- WinUI 3/C++ WinRT 共享 Windows App SDK 1.8 Runtime 迁移已完成：干净发布目录 `build/native/app/` 实测约 1.56 MiB，缺少 Runtime 时明确报错并失败关闭；提交 `2ece858` 的旧 Frida 构建仅作回退。
 - `prototype/` 仅用于研究和回归，不是正式交付物，不随正式版分发。
-- 内存引擎已完成，后续再进行 WinUI 3 迁移；不要同时重写 UI 与内存策略，也不要恢复 Frida 作为最终路线。
+- 内存策略与 WinUI 界面均已落地；后续改动不要恢复 Frida/JavaScript，也不要在未验证内存行为的情况下顺手重写内存策略。
 
 开始修改 Agent 钩子或产品策略前，必须阅读：
 
@@ -26,6 +26,7 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 6. `docs/08-late-attach-research.md`
 7. `docs/10-native-winui-reassessment.md`
 8. `docs/11-native-engine-migration.md`
+9. `docs/12-winui-migration.md`
 
 `docs/06-decisions.md` 和 `docs/02-technical-design.md` 是实现基线；晚附加、有效输出和语言掩码发生描述差异时，以较新的 `docs/08-late-attach-research.md` 及同步后的技术设计为准。不得自行推翻已确认决策；确需改变时先说明原因并取得用户确认。
 
@@ -176,7 +177,10 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 
 - 单击托盘图标打开或聚焦状态窗口，右键打开菜单，不设置双击专属行为或独立气泡面板。
 - 图标只用绿、黄、红、灰表达总体状态；悬浮提示最多为程序名和简短总体状态，不展示多行产品或语言详情。
-- 状态窗口使用可调整大小、适配 DPI 的 WinUI 3 响应式布局，仅展示 Agent、产品分类、保护状态、最近刷新和简短错误，不提供战网已有功能。
+- 状态窗口使用可调整大小、适配 DPI 的 WinUI 3 响应式布局，仅展示 Agent、产品分类、保护状态、最近刷新和简短错误，不提供战网已有功能；不提供语言安装、选择或更新按钮。
+- 状态窗口为 WinUI 3 `Window`（`ui/MainWindow.xaml`），窗口更新通过 UI 线程 `DispatcherTimer` 读取 `Controller::snapshot()`，Controller 工作线程不得直接操作 XAML 控件。
+- 托盘隐藏消息窗口必须是隐藏普通顶层窗口（`WS_EX_TOOLWINDOW`、无 `WS_VISIBLE`、父窗口 `nullptr`），**不要改回 `HWND_MESSAGE`**：WinUI 消息泵不会把 `PostMessage` 投递的托盘回调和菜单命令分发给消息专用窗口（已实测验证）。
+- 不要重新开启 NuGet 包自带的 `WindowsAppSdkBootstrapInitialize` / `AutoInitialize` 自动初始化；必须保留 `src/main.cpp` 在 CLI 和单实例之后显式调用 `MddBootstrapInitialize2`（`options=None`），缺少共享 Runtime 时不得自动安装或请求 UAC。
 - `settings.json`、`logs/`、`state/`、`backups/`、`signatures/` 均位于 EXE 所在目录。
 - EXE 目录不可写时明确报错，不静默改用 AppData。
 - 共享 Windows App SDK Runtime 不复制到应用目录，不自动安装；x86 插件若从资源提取，必须放在 EXE 同目录的受控状态目录并校验哈希。
@@ -188,12 +192,10 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 实施顺序遵循 `docs/05-roadmap.md`：
 
 1. 原生 x64 → x86 注入、IPC、双层对象保护和崩溃恢复已完成；
-2. Frida、JavaScript 和脚本生成层已移除，当前主程序与插件合计约 0.87 MiB；
-3. 下一步迁移到 C++/WinRT WinUI 3 共享 Runtime，保留原生托盘和只读 CLI；
-4. 完成真实自然有效输出、实际资源、Runtime 缺失和便携目录验收；
-5. 条件允许时进行真实战网验收。
+2. Frida、JavaScript 和脚本生成层已移除，C++/WinRT WinUI 3 共享 Runtime 界面已完成，干净发布目录实测约 1.56 MiB；
+3. 下一步完成真实自然有效输出、便携目录与缺 Runtime 实机环境验收，以及条件允许时的真实战网验收。
 
-新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。当前构建系统为根目录 `CMakeLists.txt`、`payload/CMakeLists.txt` 和 `scripts/build.ps1`，统一输出到 `build/native/`；命令与证据边界见 `docs/11-native-engine-migration.md`。
+新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。当前构建系统为根目录 `CMakeLists.txt`、`payload/CMakeLists.txt`、`ui/BNet-Patcher.WinUI.vcxproj`（由 CMake 自定义目标调用 MSBuild）和统一入口 `scripts/build.ps1`，主输出到 `build/native/`、干净发布目录到 `build/native/app/`；命令与证据边界见 `docs/11-native-engine-migration.md` 和 `docs/12-winui-migration.md`。
 
 必须区分以下证据：
 

@@ -1,11 +1,11 @@
 # 技术路线与架构
 
-状态：原生内存引擎迁移已完成，WinUI 3 迁移尚未实施。2026-12-22 复核后，最终目标改为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，详见 `10-native-winui-reassessment.md`。当前原生实现与测试见 `11-native-engine-migration.md`。提交 `2ece858` 的 Frida/Win32 实现及验证记录仅作回退。
+状态：原生内存引擎与 WinUI 3 界面迁移均已实现并通过本轮测试。2026-12-22 复核后目标定为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，详见 `10-native-winui-reassessment.md`；实现与测试证据见 `11-native-engine-migration.md` 和 `12-winui-migration.md`。提交 `2ece858` 的 Frida/Win32 实现及验证记录仅作回退。
 
 ## 1. 目标实现栈
 
 - **x64 C++23 控制器 + x86 C++ Agent 插件**；原生函数拦截库静态链接，优先验证 Microsoft Detours。
-- **WinUI 3 + C++/WinRT + XAML** 状态窗口；必要的托盘和单实例代码继续使用 Win32。
+- **WinUI 3 + C++/WinRT + XAML** 状态窗口（已实现，位于 `ui/`）；托盘和单实例消息桥继续使用 Win32（`src/tray.cpp`），与 WinUI 共享主 UI 线程消息泵。
 - 使用未打包、依赖共享 Windows App SDK 1.8 Runtime 的部署，不复制完整 WinUI 运行时到应用目录。
 - 最终移除 frida-core、JavaScript 钩子和脚本生成层，不引入 C#/.NET 应用层。
 - C++ 继续负责 PE 签名、模块基址、架构差异、原生注入、策略和错误诊断。

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BNetPatcher VERSION 0.2.0 LANGUAGES CXX)
+project(BNetPatcher VERSION 0.3.0 LANGUAGES CXX)
 
 include(FetchContent)
 include(ExternalProject)
@@ -72,32 +72,179 @@ if(BNP_BUILD_APP)
     if(NOT WIN32 OR NOT MSVC)
         message(FATAL_ERROR "The native tray application requires Windows and MSVC")
     endif()
-    add_executable(BNet-Patcher WIN32
-        src/main.cpp
-        src/tray.cpp
-        src/controller.cpp
-        src/process.cpp
-        src/agent.cpp
-        src/startup.cpp
+    if(NOT CMAKE_BUILD_TYPE)
+        set(CMAKE_BUILD_TYPE Release)
+    endif()
+
+    set(BNP_MSBUILD_EXE "" CACHE FILEPATH "Path to MSBuild.exe used to build the WinUI 3 frontend")
+    if(NOT BNP_MSBUILD_EXE)
+        set(_msbuild_candidates
+            "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin/MSBuild.exe"
+        )
+        foreach(candidate IN LISTS _msbuild_candidates)
+            if(EXISTS "${candidate}")
+                set(BNP_MSBUILD_EXE "${candidate}" CACHE FILEPATH "Path to MSBuild.exe used to build the WinUI 3 frontend" FORCE)
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(NOT BNP_MSBUILD_EXE)
+        set(_vswhere "$ENV{ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe")
+        if(EXISTS "${_vswhere}")
+            execute_process(
+                COMMAND "${_vswhere}" -latest -products * -requires Microsoft.Component.MSBuild -property installationPath
+                OUTPUT_VARIABLE _vs_install_dir OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
+            )
+            if(_vs_install_dir AND EXISTS "${_vs_install_dir}/MSBuild/Current/Bin/MSBuild.exe")
+                set(BNP_MSBUILD_EXE "${_vs_install_dir}/MSBuild/Current/Bin/MSBuild.exe" CACHE FILEPATH "Path to MSBuild.exe used to build the WinUI 3 frontend" FORCE)
+            endif()
+        endif()
+    endif()
+    if(NOT BNP_MSBUILD_EXE OR NOT EXISTS "${BNP_MSBUILD_EXE}")
+        message(FATAL_ERROR "MSBuild.exe is required to build the WinUI 3 frontend (set BNP_MSBUILD_EXE)")
+    endif()
+
+    set(BNP_PLATFORM_TOOLSET "" CACHE STRING "MSVC PlatformToolset for the WinUI vcxproj")
+    if(NOT BNP_PLATFORM_TOOLSET)
+        if(MSVC_VERSION GREATER_EQUAL 1950)
+            set(BNP_PLATFORM_TOOLSET "v145" CACHE STRING "MSVC PlatformToolset for the WinUI vcxproj" FORCE)
+        else()
+            set(BNP_PLATFORM_TOOLSET "v143" CACHE STRING "MSVC PlatformToolset for the WinUI vcxproj" FORCE)
+        endif()
+    endif()
+
+    set(BNP_WINUI_PROJ "${CMAKE_CURRENT_SOURCE_DIR}/ui/BNet-Patcher.WinUI.vcxproj")
+    set(BNP_WINUI_INT_DIR "${CMAKE_CURRENT_BINARY_DIR}/winui-obj")
+    set(BNP_WINUI_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/winui-bin")
+    set(BNP_APP_DIR "${CMAKE_CURRENT_BINARY_DIR}/app")
+    set(BNP_WINUI_STAMP "${CMAKE_CURRENT_BINARY_DIR}/winui-build.stamp")
+
+    set(BNP_MSBUILD_PROPERTIES
+        "-p:Configuration=${CMAKE_BUILD_TYPE}"
+        "-p:Platform=x64"
+        "-p:PlatformToolset=${BNP_PLATFORM_TOOLSET}"
+        "-p:BaseIntermediateOutputPath=${BNP_WINUI_INT_DIR}/"
+        "-p:BnpIntDir=${BNP_WINUI_INT_DIR}/"
+        "-p:BnpOutDir=${BNP_WINUI_BIN_DIR}/"
+        "-p:BnpSourceDir=${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "-p:BnpUiDir=${CMAKE_CURRENT_SOURCE_DIR}/ui"
+        "-p:BnpCoreLibPath=${CMAKE_CURRENT_BINARY_DIR}/bnp_core.lib"
+        "-p:BnpJsonIncludeDir=${nlohmann_json_SOURCE_DIR}/include"
     )
-    add_dependencies(BNet-Patcher native_payload)
-    target_link_libraries(BNet-Patcher PRIVATE
-        bnp_core comctl32 shell32 ole32 wbemuuid comsuppw user32 gdi32 advapi32
+
+    # Restore once at configure time so Foundation/Runtime headers and Bootstrap.lib are
+    # available for compiling and linking the native Bootstrapper unit test target.
+    execute_process(
+        COMMAND "${BNP_MSBUILD_EXE}" "${BNP_WINUI_PROJ}" -t:Restore -m -nodeReuse:false -nologo -v:minimal
+            ${BNP_MSBUILD_PROPERTIES}
+        RESULT_VARIABLE _restore_result
+        OUTPUT_VARIABLE _restore_stdout
+        ERROR_VARIABLE _restore_stderr
     )
-    target_compile_options(BNet-Patcher PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+    if(NOT _restore_result EQUAL 0)
+        message(FATAL_ERROR "WinUI NuGet restore failed (${_restore_result}):\n${_restore_stdout}\n${_restore_stderr}")
+    endif()
+
+    if(DEFINED ENV{NUGET_PACKAGES} AND NOT "$ENV{NUGET_PACKAGES}" STREQUAL "")
+        set(_nuget_root "$ENV{NUGET_PACKAGES}")
+    else()
+        set(_nuget_root "$ENV{USERPROFILE}/.nuget/packages")
+    endif()
+    cmake_path(CONVERT "${_nuget_root}" TO_CMAKE_PATH_LIST _pkg_folder NORMALIZE)
+
+    set(BNP_WASDK_FOUNDATION_DIR "${_pkg_folder}/microsoft.windowsappsdk.foundation/1.8.250906002")
+    set(BNP_WASDK_RUNTIME_DIR "${_pkg_folder}/microsoft.windowsappsdk.runtime/1.8.250907003")
+    set(BNP_WASDK_BOOTSTRAP_INCLUDE "${BNP_WASDK_FOUNDATION_DIR}/include;${BNP_WASDK_RUNTIME_DIR}/include")
+    set(BNP_WASDK_BOOTSTRAP_LIB "${BNP_WASDK_FOUNDATION_DIR}/lib/native/x64/Microsoft.WindowsAppRuntime.Bootstrap.lib")
+    set(BNP_WASDK_BOOTSTRAP_DLL "${BNP_WASDK_FOUNDATION_DIR}/runtimes/win-x64/native/Microsoft.WindowsAppRuntime.Bootstrap.dll")
+    if(NOT EXISTS "${BNP_WASDK_BOOTSTRAP_LIB}" OR NOT EXISTS "${BNP_WASDK_BOOTSTRAP_DLL}")
+        message(FATAL_ERROR "Windows App SDK Foundation NuGet binaries are incomplete under ${_pkg_folder}")
+    endif()
+
     add_custom_target(copy_native_payload ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/agent-hook-x86.dll"
-            "$<TARGET_FILE_DIR:BNet-Patcher>/agent-hook-x86.dll"
+            "${CMAKE_CURRENT_BINARY_DIR}/agent-hook-x86.dll"
     )
     add_dependencies(copy_native_payload native_payload)
-    add_dependencies(BNet-Patcher copy_native_payload)
-    add_custom_command(TARGET BNet-Patcher POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:BNet-Patcher>/signatures"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/signatures"
-            "$<TARGET_FILE_DIR:BNet-Patcher>/signatures"
+
+    set(BNP_WINUI_OUTPUTS
+        "${BNP_APP_DIR}/BNet-Patcher.exe"
+        "${BNP_APP_DIR}/Microsoft.WindowsAppRuntime.Bootstrap.dll"
+        "${BNP_APP_DIR}/App.xbf"
+        "${BNP_APP_DIR}/MainWindow.xbf"
+        "${BNP_APP_DIR}/BNet-Patcher.pri"
+        "${BNP_APP_DIR}/agent-hook-x86.dll"
+        "${CMAKE_CURRENT_BINARY_DIR}/BNet-Patcher.exe"
+        "${CMAKE_CURRENT_BINARY_DIR}/Microsoft.WindowsAppRuntime.Bootstrap.dll"
     )
+
+    set(BNP_MSBUILD_RUN_COMMON
+        "-DBNP_MSBUILD=${BNP_MSBUILD_EXE}"
+        "-DBNP_PROJECT=${BNP_WINUI_PROJ}"
+        "-DBNP_CONFIG=$<CONFIG>"
+        "-DBNP_TOOLSET=${BNP_PLATFORM_TOOLSET}"
+        "-DBNP_INT=${BNP_WINUI_INT_DIR}"
+        "-DBNP_OUT=${BNP_WINUI_BIN_DIR}"
+        "-DBNP_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "-DBNP_UI_DIR=${CMAKE_CURRENT_SOURCE_DIR}/ui"
+        "-DBNP_CORE_LIB=${CMAKE_CURRENT_BINARY_DIR}/bnp_core.lib"
+        "-DBNP_JSON_INCLUDE=${nlohmann_json_SOURCE_DIR}/include"
+        "-DBNP_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/winui-logs"
+    )
+
+    add_custom_command(
+        OUTPUT ${BNP_WINUI_OUTPUTS}
+        BYPRODUCTS "${BNP_WINUI_STAMP}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${BNP_WINUI_INT_DIR}" "${BNP_WINUI_BIN_DIR}" "${BNP_APP_DIR}"
+        COMMAND "${CMAKE_COMMAND}" "-DBNP_MODE=Restore" ${BNP_MSBUILD_RUN_COMMON}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunMsBuild.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DBNP_MODE=Build" ${BNP_MSBUILD_RUN_COMMON}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunMsBuild.cmake"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DBNP_BIN_DIR=${BNP_WINUI_BIN_DIR}"
+            "-DBNP_PAYLOAD_DLL=${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/agent-hook-x86.dll"
+            "-DBNP_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DBNP_STAGE_DIR=${BNP_APP_DIR}"
+            "-DBNP_ROOT_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWinUiApp.cmake"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${BNP_WINUI_STAMP}"
+        DEPENDS
+            bnp_core
+            copy_native_payload
+            "${BNP_WINUI_PROJ}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/packages.lock.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/NativeXaml.targets"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.idl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWinUiApp.cmake"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunMsBuild.cmake"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/bootstrap.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/bootstrap.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/tray.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/tray.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_host.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/status_text.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/controller.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/agent.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/process.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/startup.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/app_host.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_session.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_session.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/host_context.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/pch.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/pch.h"
+        VERBATIM
+    )
+    add_custom_target(BNet-Patcher ALL DEPENDS ${BNP_WINUI_OUTPUTS})
+    add_dependencies(BNet-Patcher bnp_core native_payload copy_native_payload)
 endif()
 
 if(BUILD_TESTING)
@@ -118,4 +265,20 @@ if(BUILD_TESTING)
     add_test(NAME bnp_native_policy
         COMMAND "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-policy-tests.exe"
     )
+
+    if(BNP_BUILD_APP)
+        add_executable(bnp_bootstrap_tests tests/bootstrap_tests.cpp src/bootstrap.cpp)
+        target_include_directories(bnp_bootstrap_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" ${BNP_WASDK_BOOTSTRAP_INCLUDE}
+        )
+        target_compile_definitions(bnp_bootstrap_tests PRIVATE NOMINMAX UNICODE _UNICODE)
+        target_link_libraries(bnp_bootstrap_tests PRIVATE "${BNP_WASDK_BOOTSTRAP_LIB}")
+        target_compile_options(bnp_bootstrap_tests PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+        add_custom_command(TARGET bnp_bootstrap_tests POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${BNP_WASDK_BOOTSTRAP_DLL}"
+                "$<TARGET_FILE_DIR:bnp_bootstrap_tests>/Microsoft.WindowsAppRuntime.Bootstrap.dll"
+        )
+        add_test(NAME bnp_bootstrap COMMAND bnp_bootstrap_tests)
+    endif()
 endif()

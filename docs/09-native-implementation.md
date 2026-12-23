@@ -2,7 +2,7 @@
 
 日期：2026-12-22。本文记录提交 `2ece858` 的 **Frida/Win32 开发实现**和可复现测试，不替代真实战网验收。
 
-> 后续目标架构已在 `10-native-winui-reassessment.md` 中修订为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，以移除约 98.80 MiB 的 Frida 静态基线和 JavaScript。当前文档保留为回退实现与测试证据，迁移尚未开始。
+> 后续目标架构已在 `10-native-winui-reassessment.md` 中修订为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，且两项迁移均已于 2026-12-23 完成（见 `11-native-engine-migration.md` 和 `12-winui-migration.md`）。当前文档仅保留回退实现与历史测试证据。
 
 ## 1. 当前已实现
 

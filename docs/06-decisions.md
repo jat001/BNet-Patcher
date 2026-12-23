@@ -1,6 +1,6 @@
 # 已确认决策
 
-状态：以下决策均已确认，作为实现基线。原生内存引擎迁移已于 2026-12-23 完成，Frida 和 JavaScript 已移除；WinUI 3 迁移尚未开始。旧提交 `2ece858` 仅作回退。详见 `11-native-engine-migration.md`。后续变更应通过设计修订记录。
+状态：以下决策均已确认，作为实现基线。原生内存引擎与 WinUI 3 共享 Runtime 界面迁移均已于 2026-12-23 完成，Frida 和 JavaScript 已移除。旧提交 `2ece858` 仅作回退。详见 `11-native-engine-migration.md` 和 `12-winui-migration.md`。后续变更应通过设计修订记录。
 
 ## A. 产品范围
 
@@ -45,10 +45,10 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - 状态窗口使用 WinUI 3 + C++/WinRT + XAML；托盘继续保留必要的 Win32 代码。
 - 采用未打包、依赖共享 Windows App SDK Runtime 的部署方式，先固定 1.8；不采用自包含 WinUI。
 - 缺少 Runtime 时明确报错，不自动下载、安装或请求 UAC。
-- 原“零依赖单 EXE”目标修订为“小型应用目录 + 明确共享 Runtime 依赖”。x86 插件可嵌入后提取，签名包仍位于程序目录；PRI/XBF 等资源是否外置由后续原型确定。
-- 应用自有目录以约 2–8 MiB 作为研究预算，不是已验收结果；必须实测并同时报告 Runtime 依赖。
+- 原“零依赖单 EXE”目标修订为“小型应用目录 + 明确共享 Runtime 依赖”。经原型实测确认：x86 插件以同目录文件分发（不内嵌提取），签名包、XBF 和 PRI 均外置于程序目录（已允许的同目录交付选项）。
+- 应用自有目录以约 2–8 MiB 作为研究预算；最终实测干净发布目录为 **1,637,097 字节（约 1.56 MiB）**，包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
 
-提交 `2ece858` 的 C++23 + Win32 + frida-core 构建仅作回退和研究基线。当前原生内存引擎已经实现，主程序与 x86 插件合计约 0.87 MiB；WinUI 3 迁移仍待实施。
+提交 `2ece858` 的 C++23 + Win32 + frida-core 构建仅作回退和研究基线。当前原生内存引擎与 WinUI 3 界面均已实现并通过本轮测试。
 
 ## F. 托盘与窗口交互
 
