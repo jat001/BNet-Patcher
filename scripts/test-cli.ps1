@@ -76,10 +76,12 @@ if ($AgentPath) {
     if ($verify.ExitCode -ne 0) { throw "Agent verification failed: $(Get-Content $verify.Stderr -Raw -Encoding UTF8)" }
     $verified = $true
 }
-[PSCustomObject]@{
+# Write UTF-8 without BOM via .NET so Windows PowerShell 5.1 and pwsh produce identical files.
+$resultJson = [PSCustomObject]@{
     Products = $document.products.Count
     LocalBaselineChecked = [bool]$RequireLocalBaseline
     AgentVerified = $verified
     InvalidOptionsRejected = $true
-} | ConvertTo-Json | Set-Content (Join-Path $outputDirectory 'result.json') -Encoding utf8NoBOM
+} | ConvertTo-Json
+[System.IO.File]::WriteAllText((Join-Path $outputDirectory 'result.json'), $resultJson, [System.Text.UTF8Encoding]::new($false))
 Write-Output "CLI integration passed: $($document.products.Count) products; AgentVerified=$verified"

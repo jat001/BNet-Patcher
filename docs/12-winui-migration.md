@@ -169,7 +169,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 3.2 CMake 与脚本入口（配置阶段硬检查）
 
-- 标准入口不变：`& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。
+- 标准入口不变：`& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。脚本默认平台为 `pwsh`（PowerShell 7），所有 `scripts/*.ps1` 同时兼容 Windows PowerShell 5.1（`powershell.exe`）。
 - `build.ps1` 和 `CMakeLists.txt` 都会**前置检查**当前 VS 安装中是否存在官方 `Microsoft.Windows.UI.Xaml.CPP.Targets` 与 `Application Type\Windows Store\10.0\Default.props`。缺失时立即给出中文/英文明确错误（首选 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 最小闭包命令，GUI 备选 `.NET WinUI 应用开发工具` 及其 8 GB 体积提示），以非零退出码终止，**不下载、不安装 VS 组件、不回退自写 targets**。
 - CMake 配置阶段执行一次 MSBuild `Restore`（获取 Foundation 头文件与 `Bootstrap.lib` 以编译 `bnp_bootstrap_tests`）。
 - Ninja 自定义命令通过 `cmake/RunMsBuild.cmake` 运行 MSBuild `Restore` 和 `Build`：完整 stdout/stderr 保存到 `build/native/winui-logs/`，成功时只打印摘要行，失败时完整输出日志并让构建失败。
@@ -266,6 +266,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 ### 6.3 WinUI 托盘、窗口、DPI 与 UIA 冒烟（`smoke-tray.ps1`）
 
 - 冒烟脚本从暂存目录整目录复制（验证干净发布目录本身自足），在暂停配置下运行。本轮官方 targets 构建的 Release 暂存目录（`build/native/app/`）在 **PowerShell 7** 和 **Windows PowerShell 5.1**（`powershell.exe -File`）下均通过；Debug 官方 targets 暂存目录在 PowerShell 7 下也通过（测试后清理 Debug 临时目录）。
+- UIA 快照子进程的平台策略已改为：**优先使用默认平台 `pwsh`**（`Get-Command pwsh -CommandType Application`），仅当系统未安装 `pwsh` 时才回退内置 `powershell.exe`；子快照脚本自身同时兼容两种宿主，结果 JSON 用 `[IO.File]::WriteAllText`（无 BOM UTF-8）写入，消除 PS 5.1 / PS 7 `Set-Content -Encoding utf8` 默认是否带 BOM 的差异。
 - 实测通过项：
   - 干净目录 7 个必需文件全部存在；暂停状态为 `gray`，Agent 状态 `paused`，无受保护产品，日志无 `agent_attached`/`product_protected`/`agent_attach_error`；
   - `Shell_NotifyIconGetRect` 返回 `HR = 0` 且屏幕矩形非空（托盘图标真实存在于 Shell 通知区域）；
@@ -279,7 +280,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 6.4 内存引擎回归（WinUI 构建下真实 Agent 9922）
 
-更新后的 `smoke-agent.ps1` 从 `app/` 复制应用，三种模式全部通过：
+更新后的 `smoke-agent.ps1` 从 `app/` 复制应用，三种模式全部通过。脚本原先使用的 PS 7 专属三元运算符（`?:`）已改为兼容 PS 5.1 的 `if/elseif/else` 分支，`utf8NoBOM` 写入也已改为 `[IO.File]::WriteAllText`，现同时支持 `pwsh` 与 Windows PowerShell 5.1：
 
 - 晚附加：`ready`、正常 detach、Agent 存活，两个 CN 产品为 `waiting`；
 - 早期附加：两个目标产品（`wow_classic_titan`、`wow`）对象层保护生效（`ProtectedCount = 2`，层为 `overlay`），正常 detach，Agent 存活；
@@ -288,14 +289,17 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 ### 6.5 CLI、签名与文件完整性
 
 - Agent 9922 真实磁盘签名验证及单字节/签名包篡改拒绝：`bnp_unit_tests` 与 `test-cli.ps1` 的 `--verify-agent` 均通过。
-- `test-cli.ps1 -AgentPath ... -RequireLocalBaseline` 在 **PowerShell 7** 下完整通过：六产品（`wow`/`wow_classic_titan` 为 CN `PATCH`，其余四个为全球版 `SKIP_GLOBAL`），Titan 固定 10 语言全 `mask=3` 且不含 `itIT`，Retail 保留自身 11 语言，非法参数拒绝，AgentVerified=`True`。在 Windows PowerShell 5.1 下，所有扫描、基线和签名断言同样执行并通过，但脚本最后一行原有的 `Set-Content -Encoding utf8NoBOM`（PS 5.1 不支持该枚举值，历史脚本写法，本轮未改动）在写汇总 `result.json` 时失败。
+- `test-cli.ps1 -AgentPath ... -RequireLocalBaseline` 在 **PowerShell 7** 与 **Windows PowerShell 5.1** 下均完整通过：六产品（`wow`/`wow_classic_titan` 为 CN `PATCH`，其余四个为全球版 `SKIP_GLOBAL`），Titan 固定 10 语言全 `mask=3` 且不含 `itIT`，Retail 保留自身 11 语言，非法参数拒绝，AgentVerified=`True`。此前 5.1 下末尾 `Set-Content -Encoding utf8NoBOM`（PS 5.1 不支持该枚举值）写汇总失败的问题已修复：统一改为 `[IO.File]::WriteAllText` 写无 BOM UTF-8，两宿主产物字节一致。
 - 本轮 `--scan` 输出 JSON 已核对 `display_name` 与 `kind` 字段为新的官方中文值（`魔兽世界`/`正式`、`泰坦重铸`/`经典怀旧服`、`魔兽世界（经典怀旧服）`/`经典怀旧服`、`旧世经典服务器`/`经典怀旧服`、`“燃烧的远征”周年纪念`/`经典怀旧服`、`《魔兽世界》：“无限”`/`“无限”`）。
 - 上一轮已验证 CLI 不依赖共享 Runtime 初始化（仅 EXE + `Bootstrap.dll` 目录下 `--scan`/`--verify-agent` 返回 `0`，本轮未改 `main.cpp` CLI 优先路径）；上一轮 14 份受保护文件 SHA-256 变化数为 0、Product Config 语义差异为空的结论属于历史证据，本轮未改动任何受保护文件写入逻辑。
 - 本轮测试结束后 `BNet-Patcher`、`Agent`、`Battle.net`、`Wow` 和无害注入测试进程残留数均为 `0`，`Run` 启动项为空（默认手动启动），`smoke-agent.ps1` 三次报告 `StartupRegistryUnchanged: true`。
+- **双宿主兼容与 pwsh 默认平台复测（本轮）**：`test-cli.ps1 -RequireLocalBaseline`（含 `--verify-agent`）在 `powershell.exe`（5.1.28000.3779）与 `pwsh`（7.7.1）下均退出码 `0`、`AgentVerified=True`、`result.json` 无 BOM 且 JSON 合法；`smoke-agent.ps1` 三种模式（晚附加、早期附加、控制器崩溃恢复）在 5.1 与 7 下各跑一遍全部退出码 `0`（早期两 CN 产品 `ProtectedCount=2` 且为 `overlay`，崩溃后第二控制器重新接管成功），测试后残留进程为 `0`、`Run` 键不变；`smoke-tray.ps1 -RequireLocalBaseline` 在「7 父进程」「5.1 父进程且 `pwsh` 在 PATH」「5.1 父进程且 PATH 移除 `WindowsApps`（无 `pwsh`）」三种场景下均通过，`UiAutomationHost` 实测前两者子进程为 `pwsh.exe`（保持 `pwsh` 默认），第三种正确回退为 `powershell.exe` 且中文表头/按钮断言全部通过。
 
 ## 7. 构建与复现命令
 
 前置条件：先安装微软官方 C++ XAML targets（推荐执行 3.1 节中的 `setup.exe modify ... --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 最小闭包命令，或在「单个组件」页勾选 `.NET WinUI 应用开发工具`）。
+
+以下命令默认在 `pwsh`（PowerShell 7）会话中执行；所有脚本同样可在 Windows PowerShell 5.1 会话中执行，或用 `powershell.exe -ExecutionPolicy Bypass -File <脚本路径>` 调用。
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release

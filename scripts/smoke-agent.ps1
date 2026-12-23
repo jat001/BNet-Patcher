@@ -14,7 +14,7 @@ if ($blocked.Count) { throw 'Battle.net, Agent, or WoW is already running; isola
 if (-not (Test-Path $AgentPath)) { throw "Agent sample not found: $AgentPath" }
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build\native'
-$smokeName = $EarlyAttach ? 'agent-smoke-native-early' : 'agent-smoke-native-late'
+if ($EarlyAttach) { $smokeName = 'agent-smoke-native-early' } else { $smokeName = 'agent-smoke-native-late' }
 $smoke = Join-Path $build "test-output\$smokeName"
 Remove-Item $smoke -Recurse -Force -ErrorAction SilentlyContinue
 New-Item $smoke -ItemType Directory -Force | Out-Null
@@ -22,7 +22,7 @@ $exe = Join-Path $smoke 'BNet-Patcher.exe'
 $appSource = Join-Path $build 'app'
 if (-not (Test-Path (Join-Path $appSource 'BNet-Patcher.exe'))) { throw 'Build the WinUI application first.' }
 Copy-Item (Join-Path $appSource '*') $smoke -Recurse -Force
-@'
+$settingsJson = @'
 {
   "schema_version": 1,
   "protection_enabled": true,
@@ -31,7 +31,9 @@ Copy-Item (Join-Path $appSource '*') $smoke -Recurse -Force
   "log_maximum_bytes": 1048576,
   "log_retained_files": 3
 }
-'@ | Set-Content (Join-Path $smoke 'settings.json') -Encoding utf8NoBOM
+'@
+# Use .NET UTF8Encoding(false) instead of Set-Content -Encoding utf8NoBOM (unsupported in Windows PowerShell 5.1).
+[System.IO.File]::WriteAllText((Join-Path $smoke 'settings.json'), $settingsJson, [System.Text.UTF8Encoding]::new($false))
 
 Add-Type -Namespace BnpAgentSmoke -Name Native -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -152,8 +154,15 @@ try {
     if ($agent.HasExited) { throw 'Agent exited when the tray detached.' }
     $startupAfter = (Get-ItemProperty $runKey -Name 'BNet-Patcher' -ErrorAction SilentlyContinue).'BNet-Patcher'
     if ($startupAfter -ne $startupBefore) { throw 'Agent smoke changed the Run registry value.' }
-    [PSCustomObject]@{
-        Mode = $CrashController ? 'early-controller-crash' : ($EarlyAttach ? 'early-attach' : 'late-attach')
+    if ($CrashController) {
+        $modeName = 'early-controller-crash'
+    } elseif ($EarlyAttach) {
+        $modeName = 'early-attach'
+    } else {
+        $modeName = 'late-attach'
+    }
+    $resultJson = [PSCustomObject]@{
+        Mode = $modeName
         AgentPid = $agent.Id
         AgentVersion = $state.agent.version
         AgentSha256 = $state.agent.sha256
@@ -165,8 +174,10 @@ try {
         WaitingCount = @($state.products | Where-Object status -eq 'waiting').Count
         ProtectionLayers = @($protectionEvents | ForEach-Object { "$($_.uid):$($_.layer)" })
         StartupRegistryUnchanged = $true
-    } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $smoke 'agent-smoke-result.json') -Encoding utf8NoBOM
-    Get-Content (Join-Path $smoke 'agent-smoke-result.json') -Raw
+    } | ConvertTo-Json -Depth 4
+    $resultPath = Join-Path $smoke 'agent-smoke-result.json'
+    [System.IO.File]::WriteAllText($resultPath, $resultJson, [System.Text.UTF8Encoding]::new($false))
+    Get-Content $resultPath -Raw -Encoding UTF8
 } finally {
     if ($tray -and -not $tray.HasExited) {
         $window = [BnpAgentSmoke.Native]::FindWindow('BNet-Patcher.MessageWindow', 'BNet-Patcher')
@@ -183,12 +194,13 @@ try {
     Copy-Item $productDatabase (Join-Path $smoke 'product.db.after') -Force
     $databaseBeforeHash = (Get-FileHash (Join-Path $smoke 'product.db.before') -Algorithm SHA256).Hash.ToLowerInvariant()
     $databaseAfterHash = (Get-FileHash (Join-Path $smoke 'product.db.after') -Algorithm SHA256).Hash.ToLowerInvariant()
-    [PSCustomObject]@{
+    $hashJson = [PSCustomObject]@{
         BeforeSha256 = $databaseBeforeHash
         AfterSha256 = $databaseAfterHash
         ByteIdentical = ($databaseBeforeHash -eq $databaseAfterHash)
         Note = 'Agent may save its own metadata; no official database is restored by this test.'
-    } | ConvertTo-Json | Set-Content (Join-Path $smoke 'product-db-hashes.json') -Encoding utf8NoBOM
+    } | ConvertTo-Json
+    [System.IO.File]::WriteAllText((Join-Path $smoke 'product-db-hashes.json'), $hashJson, [System.Text.UTF8Encoding]::new($false))
     Remove-Item (Join-Path $build 'agent-smoke-agent.pid') -Force -ErrorAction SilentlyContinue
     Remove-Item $exe -Force -ErrorAction SilentlyContinue
 }

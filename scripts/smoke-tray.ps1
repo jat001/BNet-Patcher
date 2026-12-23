@@ -106,7 +106,8 @@ namespace BnpWinUiSmoke
 }
 '@
 
-# UI Automation snapshot runs in inbox Windows PowerShell (has UIAutomationClient on disk).
+# UI Automation snapshot runs in a child PowerShell process. Default platform is pwsh when installed;
+# fall back to inbox Windows PowerShell (which also has UIAutomationClient and supports this script).
 # Uses AutomationIds and JSON-escaped strings so non-ASCII text round-trips losslessly.
 $uiaScript = Join-Path $smoke 'uia-snapshot.ps1'
 $uiaCode = @'
@@ -145,15 +146,27 @@ $result = [ordered]@{
     Buttons = @($buttons)
     Texts = $texts
 }
-$result | ConvertTo-Json -Depth 5 | Set-Content $OutFile -Encoding utf8
+$json = $result | ConvertTo-Json -Depth 5
+[System.IO.File]::WriteAllText($OutFile, $json, [System.Text.UTF8Encoding]::new($false))
 '@
 [System.IO.File]::WriteAllText($uiaScript, $uiaCode, [System.Text.UTF8Encoding]::new($true))
 
+function Get-PreferredPowerShellHost {
+    $pwshCmd = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $pwshCmd -and (Test-Path -LiteralPath $pwshCmd.Source -PathType Leaf)) {
+        return $pwshCmd.Source
+    }
+    $inboxPowerShell = Join-Path ${env:SystemRoot} 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (Test-Path -LiteralPath $inboxPowerShell -PathType Leaf) { return $inboxPowerShell }
+    return 'powershell.exe'
+}
+$powerShellHost = Get-PreferredPowerShellHost
+
 function Get-UiSnapshot([IntPtr]$statusWindow, [string]$tag) {
     $outFile = Join-Path $smoke "uia-$tag.json"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uiaScript -Hwnd $statusWindow.ToInt64() -OutFile $outFile
+    & $powerShellHost -NoProfile -ExecutionPolicy Bypass -File $uiaScript -Hwnd $statusWindow.ToInt64() -OutFile $outFile
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outFile)) { throw "UIA snapshot failed for $tag" }
-    return Get-Content $outFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    return ([System.IO.File]::ReadAllText($outFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
 }
 
 function Assert-UiSnapshot($snap, [string]$tag, [int]$expectedProducts) {
@@ -331,6 +344,7 @@ try {
 
     $resultObject = [PSCustomObject]@{
         UiFramework = 'WinUI 3 (shared Windows App SDK 1.8 Runtime)'
+        UiAutomationHost = (Split-Path -Leaf $powerShellHost)
         Paused = $true
         Products = $state.products.Count
         RowCountInUi = @($snapWide.Rows).Count

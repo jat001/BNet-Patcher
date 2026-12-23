@@ -31,10 +31,14 @@ BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘�
 
 如果你只想用图形界面手动勾选：在 Visual Studio Installer →“修改”→ **“单个组件”**页搜索 WinUI，勾选 **`.NET WinUI 应用开发工具`**（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`）。但注意它的依赖会带出多个 C#/.NET 子组件，安装器预览的“要求的总空间”可达约 8 GB，因此不作为首选推荐。
 
-安装完成后执行：
+安装完成后执行（脚本默认平台为 **`pwsh`（PowerShell 7）**，同时所有 `scripts/*.ps1` 均兼容 **Windows PowerShell 5.1**）：
 
 ```powershell
+# 在默认平台 pwsh 会话中执行（或在 Windows PowerShell 5.1 会话中执行同一命令）
 & .\scripts\build.ps1 -Configuration Release
+
+# 或从任意终端直接指定默认平台 pwsh 运行（Windows PowerShell 5.1 下将 pwsh 换成 powershell.exe）
+pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Configuration Release
 ```
 
 构建产物位于 `build/native/`，其中 `build/native/app/` 是按允许列表整理的干净发布目录。构建方式与依赖说明见 `docs/12-winui-migration.md`。

@@ -13,6 +13,7 @@
      没有任何 VS 实例时，安装微软官方 Visual Studio Build Tools（官方默认路径，不传 --installPath）。
   4. 默认交互询问是否安装，用户输入 y/yes 才执行；传入 -Yes（或 -Y）可绕过询问直接安装缺失项。
   5. 脚本自身绝不修改用户的 VS 安装（除非用户确认安装），也不会在后台强杀安装器进程。
+  6. 默认平台为 pwsh（PowerShell 7+），同时完整兼容 Windows PowerShell 5.1（powershell.exe）。
 
 .PARAMETER Yes
 跳过脚本的 Y/N 确认询问，直接通过微软官方安装器安装检测到的缺失依赖。别名：-Y。
@@ -33,16 +34,16 @@
 可选：指定 Microsoft SDKs\Windows Kits\10 根目录（默认 %ProgramFiles(x86)%\Microsoft SDKs\Windows Kits\10），用于检测 VCLibs.Desktop Extension SDK。
 
 .EXAMPLE
-powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
-检测缺失依赖，列出清单并询问是否安装。
+pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
+在默认平台 pwsh 中检测缺失依赖，列出清单并询问是否安装。
 
 .EXAMPLE
 pwsh -File .\scripts\install-build-deps.ps1 -Yes
-检测到缺失依赖后直接安装，不询问。
+在 pwsh 中检测到缺失依赖后直接安装，不询问。
 
 .EXAMPLE
-.\scripts\install-build-deps.ps1 -DryRun
-只查看缺失依赖与最小安装计划，不做任何修改。
+powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1 -DryRun
+在 Windows PowerShell 5.1 中只查看缺失依赖与最小安装计划，不做任何修改（脚本同样兼容 5.1）。
 #>
 [CmdletBinding()]
 param(
@@ -812,7 +813,7 @@ while ([string]::IsNullOrWhiteSpace($okPath) -and (Get-Date) -lt $deadline) {
 if (-not [string]::IsNullOrWhiteSpace($okPath)) {
     Write-Output ''
     Write-Output "构建依赖已全部安装并验证通过（位于 $okPath）！"
-    Write-Output '现在可以运行 .\scripts\build.ps1 -Configuration Release 进行构建。'
+    Write-Output '现在可以运行 pwsh -File .\scripts\build.ps1 -Configuration Release 进行构建（或在 pwsh 会话中执行 & .\scripts\build.ps1 -Configuration Release）。'
     exit 0
 }
 
@@ -830,5 +831,5 @@ if ($recentLogs.Count -gt 0) {
     Write-Output '最近安装器日志文件（供排查）：'
     foreach ($lf in $recentLogs) { Write-Output ("  - " + $lf.FullName) }
 }
-Write-Output '若安装过程中被 UAC 拒绝、网络中断或实例适用性受限，可在管理员 PowerShell 中重新运行本脚本。'
+Write-Output '若安装过程中被 UAC 拒绝、网络中断或实例适用性受限，可在管理员 pwsh（或 Windows PowerShell 5.1）中重新运行本脚本。'
 exit 1

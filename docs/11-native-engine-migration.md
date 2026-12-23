@@ -155,6 +155,8 @@ Agent 9922 存在两种存储形态：
 
 ## 6. 构建与复现
 
+以下命令默认在 `pwsh`（PowerShell 7）会话中执行；当前所有 `scripts/*.ps1` 同时兼容 Windows PowerShell 5.1（`powershell.exe`）。
+
 ```powershell
 & .\scripts\build.ps1 -Configuration Release
 & .\build\native\bnp_tests.exe .\signatures 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
