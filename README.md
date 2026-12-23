@@ -19,9 +19,21 @@ BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘�
 
 ## 从源码构建开发版
 
-需要安装 MSVC C++ 工具集（本机为 Visual Studio 18 `v145`）和 Windows 10/11 SDK（`10.0.22000.0` 及以上），首次构建需要访问 NuGet 还原构建依赖。
+需要 MSVC C++ x64 工具集（本机为 Visual Studio 18 `v145`）、CMake/Ninja、MSBuild、NuGet restore targets、完整 Windows 10/11 SDK 和**微软官方 MSBuild C++ XAML targets**（不提供自写编排或回退），首次构建需要访问 NuGet 还原构建依赖。
 
-此外，本项目只使用**微软官方 MSBuild C++ XAML targets**（不提供自写编排或回退），因此需要在你的 Visual Studio 实例中安装这些官方构建文件。推荐用微软官方 `setup.exe` 的 `--add` 接口按最小闭包安装（**先关闭已打开的 VS Installer 窗口**），不会新增任何“工作负荷”勾选，也不会拉入 C# 编译器 / .NET 4.8 SDK / ClickOnce 等组件（增量约 60 个底层包、下载约 347 MiB）：
+**一键检测并安装缺失依赖（推荐）**：直接运行 `scripts/install-build-deps.ps1`（默认平台为 **`pwsh`（PowerShell 7）**，同时所有 `scripts/*.ps1` 均兼容 **Windows PowerShell 5.1**）：
+
+```powershell
+# 只预览缺失依赖与最小安装计划（不下载、不安装）
+pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1 -DryRun
+
+# 检测缺失项并询问是否安装（加 -Yes 或 -Y 可免询问直接安装）
+pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
+```
+
+该脚本按文件满足情况判断，只安装缺失部分：缺官方 XAML targets 时自动补 `ComponentGroup.MSIX.Packaging`（catalog 类型是 `Component` 而非 `Workload`，最小闭包增量约 61 个包、下载约 347 MiB，不拉入 C# Roslyn / .NET 4.8 SDK / ClickOnce）；没有 VS 实例时按微软官方默认路径安装 Build Tools，有实例时只补现有实例。
+
+**手动安装备选**：也可手动用微软官方 `setup.exe` 的 `--add` 接口安装（**先关闭已打开的 VS Installer 窗口**），或执行 `powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1`：
 
 ```powershell
 & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify `
@@ -31,7 +43,9 @@ BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘�
 
 如果你只想用图形界面手动勾选：在 Visual Studio Installer →“修改”→ **“单个组件”**页搜索 WinUI，勾选 **`.NET WinUI 应用开发工具`**（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`）。但注意它的依赖会带出多个 C#/.NET 子组件，安装器预览的“要求的总空间”可达约 8 GB，因此不作为首选推荐。
 
-安装完成后执行（脚本默认平台为 **`pwsh`（PowerShell 7）**，同时所有 `scripts/*.ps1` 均兼容 **Windows PowerShell 5.1**）：
+**构建前自动检查依赖**：`build.ps1` 在编译前会调用与 `install-build-deps.ps1` 共享的检测逻辑（`scripts/build-deps-common.ps1`）复查全部编译依赖。缺少依赖时会列出缺失明细并提醒你先运行 `install-build-deps.ps1`，然后直接终止构建——**不会自动安装组件或修改你的 VS 安装**。
+
+依赖齐全后执行构建（在 `pwsh` 或 Windows PowerShell 5.1 会话中均可）：
 
 ```powershell
 # 在默认平台 pwsh 会话中执行（或在 Windows PowerShell 5.1 会话中执行同一命令）

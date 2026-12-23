@@ -112,6 +112,8 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供；`Microsoft.VCLibs.Desktop` Extension SDK 的 `SDKManifest.xml` 由闭包内的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 提供（WebView2 在 `TargetPlatformIdentifier=UAP` 下会声明对该 Extension SDK 的引用，因此必须存在）。
 
+**推荐入口（一键检测 + 只装缺失项）**：直接运行 `scripts/install-build-deps.ps1`（默认平台 `pwsh`：`pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1`；Windows PowerShell 5.1 同样兼容）。它会按文件是否具备判断 MSVC x64 工具链、CMake/Ninja、完整 Windows SDK、MSBuild、NuGet targets 与官方 XAML targets 是否已满足，只把缺失项传给微软官方安装器；缺 XAML targets 时自动按下面的 `ComponentGroup.MSIX.Packaging` 最小闭包补装。加 `-DryRun` 只预览计划和预估下载量，加 `-Yes`（或 `-Y`）绕过询问直接安装。它的全部检测与实例发现函数放在 `scripts/build-deps-common.ps1`，与 `build.ps1` 构建前检查共享同一份实现。
+
 按当前机器已安装包集合（`_Instances\<id>\state.packages.json` 与 `Packages\` 目录一致）和通道目录 `catalog.json` 的非 Optional 依赖闭包计算。核对 VS Installer 自身源码（反编译本机 `setup.exe` 4.14.1015）发现两条不同入口：
 
 - GUI「单个组件」页 `IndividualComponentsPageViewModel.GenerateComponentVMs` 调用 `IsVisible(includeGroups: false)`，**过滤掉 `isUiGroup=True` 的项**；在 GUI 里可见且能拉到 `Windows.Build` 的最小组件只有 `.NET WinUI 应用开发工具`（闭包含大量 C# 组件，实测用户截图中安装器右下角显示「要求的总空间 8.05 GB」）。
@@ -170,7 +172,9 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 ### 3.2 CMake 与脚本入口（配置阶段硬检查）
 
 - 标准入口不变：`& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。脚本默认平台为 `pwsh`（PowerShell 7），所有 `scripts/*.ps1` 同时兼容 Windows PowerShell 5.1（`powershell.exe`）。
-- `build.ps1` 和 `CMakeLists.txt` 都会**前置检查**当前 VS 安装中是否存在官方 `Microsoft.Windows.UI.Xaml.CPP.Targets` 与 `Application Type\Windows Store\10.0\Default.props`。缺失时立即给出中文/英文明确错误（首选 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 最小闭包命令，GUI 备选 `.NET WinUI 应用开发工具` 及其 8 GB 体积提示），以非零退出码终止，**不下载、不安装 VS 组件、不回退自写 targets**。
+- **共享编译依赖前置检查**：`build.ps1` 在导入 `vcvars`、运行 CMake 配置或 MSBuild 之前，dot-source `scripts/build-deps-common.ps1` 执行与 `install-build-deps.ps1` **完全相同**的依赖检查（MSVC x64、CMake/Ninja、完整 Windows SDK、MSBuild.exe、NuGet.targets、官方 XAML targets / Windows Store props / `VCLibs.Desktop` Extension SDK 共 6 类）。通过 `vswhere -products *`（含 Build Tools，回退 `_Instances\*\state.json`）枚举全部实例并优先选依赖全满足的实例（也可用 `-VsInstallationPath` 指定优先实例）。
+- **缺依赖只提醒不安装**：若没有任何实例全部满足，`build.ps1` 打印候选实例逐项 `[已具备]/[缺少]` 明细与原因，明确提醒先运行 `scripts/install-build-deps.ps1`（给出默认 `pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1` 与 5.1 `powershell.exe` 两条命令及 `-DryRun` / `-Yes` 用法），随后 `throw` 终止（直接 `pwsh -File` / `powershell.exe -File` 退出码为 `1`；交互式 `&` 调用抛出可捕获异常而**不会用 `exit` 关闭用户终端**）。**不自动调用安装器、不修改 VS、不下载、不回退自写 targets**。
+- `CMakeLists.txt` 也保留配置阶段的官方 targets 前置 `FATAL_ERROR`（供绕过 `build.ps1` 直接调 CMake 的场景），报错中同样指向 `scripts/install-build-deps.ps1` 与手动 `MSIX.Packaging` 最小闭包方案（含 GUI 备选 `.NET WinUI 应用开发工具` 及其 8 GB 体积提示）。
 - CMake 配置阶段执行一次 MSBuild `Restore`（获取 Foundation 头文件与 `Bootstrap.lib` 以编译 `bnp_bootstrap_tests`）。
 - Ninja 自定义命令通过 `cmake/RunMsBuild.cmake` 运行 MSBuild `Restore` 和 `Build`：完整 stdout/stderr 保存到 `build/native/winui-logs/`，成功时只打印摘要行，失败时完整输出日志并让构建失败。
 - `cmake/StageWinUiApp.cmake` 使用**允许列表**重建干净的 `build/native/app/` 目录（只复制 `BNet-Patcher.exe`、`Bootstrap.dll`、两个 `.xbf`、`BNet-Patcher.pri`，加上 x86 插件和签名包），同时把运行所需的同名文件同步到 `build/native/` 根目录供直接运行。中间 `.winmd`、`.pdb` 和 WebView2 副本留在 `winui-bin/`，不进入 `app/`。
@@ -239,7 +243,13 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 6.1 构建与 CTest
 
-**本轮（删除 `NativeXaml.targets`、切换官方 MSBuild C++ XAML targets 与官方中文产品名）证据与边界**：
+**本轮（依赖检测共享给 `build.ps1` 与构建前预检查）实测证据**：
+
+- **DryRun 零回归**：`install-build-deps.ps1` 改为 dot-source `scripts/build-deps-common.ps1` 并调用共享 `Resolve-BuildDepsDirectories` / `Get-InstalledVsInstances` / `Select-BestVsInstance` 后，在本机真实环境执行 `install-build-deps.ps1 -Yes -DryRun` 的完整输出与重构前基线**逐字节一致**（`powershell.exe` 5.1 与 `pwsh` 7 各 1625 字节，`True` 相等，退出码 `0`，仍计划 1 个根组件 `MSIX.Packaging`、约 61 包 / 347.29 MiB）；模拟输入 `n` 取消时两宿主退出码均为 `2`；全部 6 个 `.ps1` 在 5.1 与 7 Parser 下均 0 错误。
+- **真实本机缺 XAML targets 时拦截**：本机尚未安装官方 XAML targets，运行 `build.ps1` 在 `powershell.exe -File` 与 `pwsh -File` 下均退出码 `1`，输出 `[缺少]` 的 XAML 项及原因并明确提醒运行 `install-build-deps.ps1`（含 `pwsh` 默认命令与 `powershell.exe` 5.1 命令）；`build/native/CMakeCache.txt` 时间戳不变，未调用安装器；在交互式 `&` 方式（`try/catch`）下抛出可捕获异常，PowerShell 宿主继续存活、未被 `exit` 关闭。
+- **隔离沙箱端到端验证（零真实安装、零真实编译写入）**：在 Temp 沙箱构造带空格的 VS 实例目录（假 `vswhere.exe`、`setup.exe` 探针、记录命令行参数并返回 0 的 `cmake.exe`/`ctest.exe`/`ninja.exe` 探针、完整的 SDK/VCLibs/UWP props 文件树，仅区分 XAML targets 有无），`build.ps1` 与 `install-build-deps.ps1` 通过参数指向沙箱目录运行；在 **5.1 与 `pwsh` 7 两套宿主下各跑一遍全部 7 组场景通过**：① 候选含 1 个仅缺 XAML 的实例与 1 个齐全实例时自动跳过前者选用后者并传对 `cmake`/`ctest`/`-DBNP_MSBUILD_EXE`/`-DBNP_PLATFORM_TOOLSET=v145` 参数；② `-Configuration Debug -SkipTests` 传 Debug 且不调用 `ctest`；③ 仅存在缺 XAML 实例时 `build.ps1` 退出 `1` 且不调用 `cmake`/`ctest`/`setup.exe`，同一环境下 `install-build-deps.ps1 -DryRun` 同样算出 `缺失依赖项数: 1` 且根组件为 `MSIX.Packaging`（共享逻辑一致性实证）；④ 无任何实例时提示 Build Tools 与 `install-build-deps.ps1` 并退出 `1`；⑤ 无 `vswhere.exe` 时经 `_Instances\*\state.json` 回退发现实例并正常走构建分支；⑥ `-VsInstallationPath` 覆盖生效；⑦ `cmake` 返回码 `7` 时正确传播 `CMake configure failed: 7` 且跳过 `ctest`。全程未修改系统 VS 安装，测试后沙箱已清理。
+
+**上一轮（删除 `NativeXaml.targets`、切换官方 MSBuild C++ XAML targets 与官方中文产品名）历史证据与边界**：
 
 - **前置拦截实测（符合预期）**：本机尚未在 VS 中安装官方 XAML targets 组件（程序与测试均不擅自修改用户 VS 安装；用户曾在 GUI 预览中查看 `.NET WinUI 应用开发工具`，发现其带出 C# 组件且预览总空间达 8.05 GB 后未执行安装）。实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出预期文件路径和安装方式，不会回退自写编排。
 - **只读 `setup.exe export` 预演验证 `--add` 行为**：用 `.NET ProcessStartInfo.ArgumentList` 正确传递含空格路径参数运行 `setup.exe export`（纯只读，退出码 `0`），确认 `--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging` 会写入 `.vsconfig` 的 `components` 且无 `Cannot find` 警告，而 `--add PackageGroup.UWP.Common.Build`（`type=Group`）与 `--add Windows.Build`（`type=Vsix`）均记 Warning 并不写入 `.vsconfig`。
@@ -297,7 +307,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 7. 构建与复现命令
 
-前置条件：先安装微软官方 C++ XAML targets（推荐执行 3.1 节中的 `setup.exe modify ... --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 最小闭包命令，或在「单个组件」页勾选 `.NET WinUI 应用开发工具`）。
+前置条件：先安装构建依赖（推荐直接运行 `pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1`，缺什么补什么；也可按 3.1 节手动执行 `setup.exe modify ... --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 或在「单个组件」页勾选 `.NET WinUI 应用开发工具`）。`build.ps1` 每次构建前都会用同一套共享逻辑复查依赖，缺依赖会直接提醒而不开始构建。
 
 以下命令默认在 `pwsh`（PowerShell 7）会话中执行；所有脚本同样可在 Windows PowerShell 5.1 会话中执行，或用 `powershell.exe -ExecutionPolicy Bypass -File <脚本路径>` 调用。
 
