@@ -2,13 +2,14 @@ param([switch]$RequireLocalBaseline)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build'
+$build = Join-Path $root 'build\native'
 $sourceExe = Join-Path $build 'BNet-Patcher.exe'
 $smoke = Join-Path $build 'test-output\tray-smoke'
 Remove-Item $smoke -Recurse -Force -ErrorAction SilentlyContinue
 New-Item $smoke -ItemType Directory -Force | Out-Null
 $exe = Join-Path $smoke 'BNet-Patcher.exe'
 Copy-Item $sourceExe $exe
+Copy-Item (Join-Path $build 'agent-hook-x86.dll') (Join-Path $smoke 'agent-hook-x86.dll')
 Copy-Item (Join-Path $build 'signatures') (Join-Path $smoke 'signatures') -Recurse
 @'
 {

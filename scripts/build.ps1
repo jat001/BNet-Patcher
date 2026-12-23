@@ -42,7 +42,7 @@ $ninja = Join-Path $installation.FullName 'Common7\IDE\CommonExtensions\Microsof
 if (-not (Test-Path $ninja)) { $ninja = (Get-Command ninja -ErrorAction Stop).Source }
 $ctest = Join-Path (Split-Path $cmake -Parent) 'ctest.exe'
 
-$build = Join-Path $root 'build'
+$build = Join-Path $root 'build\native'
 & $cmake -S $root -B $build -G Ninja `
     "-DCMAKE_MAKE_PROGRAM=$ninja" `
     "-DCMAKE_BUILD_TYPE=$Configuration" `

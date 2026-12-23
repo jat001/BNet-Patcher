@@ -1,6 +1,6 @@
 # 已确认决策
 
-状态：以下决策均已确认，作为实现基线。2026-12-22 已修订技术栈与交付决策：最终目标改为全 C++ 原生 Agent 插件和 WinUI 3 共享 Runtime；当前提交 `2ece858` 仍是旧 Frida/Win32 实现，迁移尚未开始。详见 `10-native-winui-reassessment.md`。后续变更应通过设计修订记录。
+状态：以下决策均已确认，作为实现基线。原生内存引擎迁移已于 2026-12-23 完成，Frida 和 JavaScript 已移除；WinUI 3 迁移尚未开始。旧提交 `2ece858` 仅作回退。详见 `11-native-engine-migration.md`。后续变更应通过设计修订记录。
 
 ## A. 产品范围
 
@@ -40,7 +40,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 
 目标运行时：
 
-- x64 C++23 控制器与 x86 C++ Agent 插件；原生函数拦截库静态链接，优先评估 Microsoft Detours。
+- x64 C++23 控制器与 x86 C++ Agent 插件；Microsoft Detours 4.0.1 静态链接。
 - 移除 frida-core 和 JavaScript 钩子，不使用 C#、Python 或 JavaScript 实现最终运行时功能。
 - 状态窗口使用 WinUI 3 + C++/WinRT + XAML；托盘继续保留必要的 Win32 代码。
 - 采用未打包、依赖共享 Windows App SDK Runtime 的部署方式，先固定 1.8；不采用自包含 WinUI。
@@ -48,7 +48,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - 原“零依赖单 EXE”目标修订为“小型应用目录 + 明确共享 Runtime 依赖”。x86 插件可嵌入后提取，签名包仍位于程序目录；PRI/XBF 等资源是否外置由后续原型确定。
 - 应用自有目录以约 2–8 MiB 作为研究预算，不是已验收结果；必须实测并同时报告 Runtime 依赖。
 
-提交 `2ece858` 的 C++23 + Win32 + frida-core 构建保留为回退和研究基线，不再代表最终交付架构。
+提交 `2ece858` 的 C++23 + Win32 + frida-core 构建仅作回退和研究基线。当前原生内存引擎已经实现，主程序与 x86 插件合计约 0.87 MiB；WinUI 3 迁移仍待实施。
 
 ## F. 托盘与窗口交互
 

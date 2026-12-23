@@ -5,8 +5,6 @@
 #include "process.hpp"
 #include "utility.hpp"
 
-#include <frida-core.h>
-
 #include <algorithm>
 #include <chrono>
 #include <map>
@@ -33,7 +31,7 @@ std::string policyActionName(PolicyAction action) {
     return "SKIP_UNKNOWN";
 }
 
-std::string targetFingerprint(const std::vector<ScriptProduct>& products) {
+std::string targetFingerprint(const std::vector<AgentProductTarget>& products) {
     std::string result;
     for (const auto& product : products) {
         result += product.uid + "|" + product.product + "|" + (product.titan ? "titan" : "other") + ";";
@@ -57,7 +55,6 @@ Controller::~Controller() { stop(); }
 
 void Controller::start() {
     if (worker_.joinable()) return;
-    frida_init();
     worker_ = std::thread(&Controller::run, this);
 }
 
@@ -113,7 +110,7 @@ void Controller::run() {
             std::lock_guard lock(eventMutex_);
             events.swap(pendingEvents_);
         }
-        bool fatalScriptError = false;
+        bool fatalSessionError = false;
         for (const auto& event : events) {
             switch (event.type) {
             case AgentEventType::Ready:
@@ -138,21 +135,21 @@ void Controller::run() {
                 agentStatus = "error";
                 ready = false;
                 protectedProducts.clear();
-                fatalScriptError = true;
+                fatalSessionError = true;
                 nextAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(3);
                 logger.log("agent_session_detached", {{"pid", currentPid}});
                 break;
-            case AgentEventType::ScriptError:
-                agentError = event.code.empty() ? "agent_script_error" : event.code;
+            case AgentEventType::SessionError:
+                agentError = event.code.empty() ? "agent_session_error" : event.code;
                 agentStatus = "error";
                 ready = false;
-                fatalScriptError = true;
+                fatalSessionError = true;
                 nextAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-                logger.log("agent_script_error", {{"code", agentError}});
+                logger.log("agent_session_error", {{"code", agentError}});
                 break;
             }
         }
-        if (fatalScriptError) session.stop();
+        if (fatalSessionError) session.stop();
     };
 
     logger.log("controller_started", {{"protection_enabled", settings_.protectionEnabled}});
@@ -165,7 +162,7 @@ void Controller::run() {
             lastDiscovery = now;
             logger.log("products_discovered", {{"count", discovered.size()}});
         }
-        std::vector<ScriptProduct> targets;
+        std::vector<AgentProductTarget> targets;
         for (const auto& product : discovered) {
             const auto decision = evaluatePolicy(product);
             if (decision.action == PolicyAction::Patch) {
@@ -263,6 +260,7 @@ void Controller::run() {
                     agentError.clear();
                     std::string error;
                     const bool started = session.start(process.pid, *adapter, targets,
+                        process.path, executableDirectory_ / L"agent-hook-x86.dll",
                         [this](const AgentEvent& event) {
                             std::lock_guard lock(eventMutex_);
                             pendingEvents_.push_back(event);
@@ -355,11 +353,19 @@ void Controller::run() {
             snapshot_ = next;
         }
 
+        const auto nativeDiagnostics = session.diagnostics();
         nlohmann::json state{
             {"schema_version", 1}, {"updated", utcNow()}, {"paused", next.paused},
             {"overall", overallStatusName(next.overall)},
             {"agent", {{"status", next.agentStatus}, {"version", next.agentVersion},
-                {"pid", next.agentPid}, {"sha256", next.agentSha256}}},
+                {"pid", next.agentPid}, {"sha256", next.agentSha256},
+                {"native", {{"root_calls", nativeDiagnostics.rootCalls},
+                    {"overlay_calls", nativeDiagnostics.overlayCalls},
+                    {"effective_calls", nativeDiagnostics.effectiveCalls},
+                    {"root_target_calls", nativeDiagnostics.rootTargetCalls},
+                    {"overlay_target_calls", nativeDiagnostics.overlayTargetCalls},
+                    {"effective_target_calls", nativeDiagnostics.effectiveTargetCalls},
+                    {"queue_drops", nativeDiagnostics.queueDrops}}}}},
             {"last_successful_refresh", next.lastRefresh}, {"error", next.error},
             {"products", nlohmann::json::array()},
         };
@@ -378,8 +384,10 @@ void Controller::run() {
             lastLoggedState = std::move(stateSignature);
         }
 
-        for (unsigned elapsed = 0; elapsed < settings_.scanIntervalMs && !stopping_.load() && !rescan_.load(); elapsed += 100) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        for (unsigned elapsed = 0; elapsed < settings_.scanIntervalMs && !stopping_.load() && !rescan_.load();) {
+            const auto step = std::min(25U, settings_.scanIntervalMs - elapsed);
+            std::this_thread::sleep_for(std::chrono::milliseconds(step));
+            elapsed += step;
         }
     }
     session.stop();

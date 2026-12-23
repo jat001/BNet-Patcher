@@ -77,7 +77,7 @@ SettingsResult loadSettings(const std::filesystem::path& executableDirectory) {
         settings.scanIntervalMs = json.value("scan_interval_ms", 2000U);
         settings.logMaximumBytes = json.value("log_maximum_bytes", 1024U * 1024U);
         settings.logRetainedFiles = json.value("log_retained_files", 3U);
-        if (settings.scanIntervalMs < 500 || settings.scanIntervalMs > 60000 ||
+        if (settings.scanIntervalMs < 50 || settings.scanIntervalMs > 60000 ||
             settings.logMaximumBytes < 16384 || settings.logMaximumBytes > 64U * 1024U * 1024U ||
             settings.logRetainedFiles == 0 || settings.logRetainedFiles > 20) {
             result.error = "settings_value_out_of_range";

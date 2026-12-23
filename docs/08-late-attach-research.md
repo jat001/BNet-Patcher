@@ -73,7 +73,7 @@
 ```text
 输出：zhCN (mask=3)
 原 supported：zhCN (mask=3)
-原 display：空覆盖
+原 display：无独立覆盖（`+0x2DC` 为备用对象，而非空 vector）
 ```
 
 ### 启用返回保护
@@ -85,12 +85,14 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 全部 10 项均为 `mask=3`。同时：
 
 - 原 ProductConfiguration 的 supported 仍为 `zhCN (mask=3)`；
-- 原 display 仍为空覆盖；
+- 原 `+0x2DC` 的无独立覆盖备用对象保持不变；
 - 修改仅存在于该次调用的新输出向量；
 - Titan 官方 Product Config 缓存前后 SHA-256 仍为
   `491456AF27B8DE3951D47E7A7FC27C4F60C8B5C75DF5FDBEC09558A839507A6E`。
 
 这证明：**晚附加不必定位并改写所有现存 ProductConfiguration，也不必为了 Titan 正常走一次重连；可以在有效语言每次被读取时保护临时结果。**
+
+2026-12-23 补充：无独立 display 覆盖时，`+0x2DC` 是带 marker、内部数组和 `7/8` 标记的备用对象，不能按空 vector 处理。完整备用形态与原生验证见 `11-native-engine-migration.md`。
 
 ## 5. 多产品自身集合恢复：内存操作验证
 

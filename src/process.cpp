@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <string_view>
 
 namespace bnp {
@@ -35,6 +36,8 @@ bool hasSessionArgument(const std::wstring& commandLine) {
 
 struct ProcessWatcher::Impl {
     bool comInitialized = false;
+    bool accessErrorPending = false;
+    std::chrono::steady_clock::time_point accessErrorSince{};
     ComPtr<IWbemServices> services;
 
     Impl() {
@@ -139,7 +142,17 @@ AgentProcessScan ProcessWatcher::scan() {
             if (candidate.numericBuild == newest->numericBuild) result.agents.push_back(std::move(candidate.process));
         }
     }
-    if (result.agents.empty() && accessError) result.error = "agent_process_access_denied";
+    if (result.agents.empty() && accessError) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!impl_->accessErrorPending) {
+            impl_->accessErrorPending = true;
+            impl_->accessErrorSince = now;
+        } else if (now - impl_->accessErrorSince >= std::chrono::seconds(2)) {
+            result.error = "agent_process_access_denied";
+        }
+    } else {
+        impl_->accessErrorPending = false;
+    }
     return result;
 }
 

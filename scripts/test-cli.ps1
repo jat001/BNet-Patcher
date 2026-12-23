@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build'
+$build = Join-Path $root 'build\native'
 $exe = Join-Path $build 'BNet-Patcher.exe'
 if (-not (Test-Path $exe)) { throw 'Build the Release executable first.' }
 $outputDirectory = Join-Path $build 'test-output\cli'

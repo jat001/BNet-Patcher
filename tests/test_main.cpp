@@ -1,5 +1,6 @@
 #include "adapter.hpp"
-#include "agent_script.hpp"
+#include "native_injector.hpp"
+#include "native_protocol.hpp"
 #include "logger.hpp"
 #include "product.hpp"
 #include "settings.hpp"
@@ -8,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -306,24 +308,29 @@ void testSettingsAndLogging() {
     check(std::filesystem::exists(root / "logs" / "bnet-patcher.1.log"), "logs rotate by size");
 }
 
-void testScriptGeneration() {
-    bnp::AgentAdapter adapter;
-    adapter.version = "test";
-    adapter.architecture = "x86";
-    adapter.supportedOffset = 0x2c0;
-    adapter.displayOffset = 0x2dc;
-    adapter.elementSize = 28;
-    adapter.maskOffset = 24;
-    adapter.functions = {{"json_root", 1}, {"json_overlay", 2}, {"effective_display", 3}};
-    const auto source = bnp::buildAgentScript(adapter, {{"wow", "WoW", false}, {"titan", "wow_classic_titan", true}});
-    check(source.find("/*__BNP_CONFIG__*/") == std::string::npos, "script config marker replaced");
-    check(source.find("\"agentVersion\":\"test\"") != std::string::npos, "script embeds adapter data");
-    check(source.find("unexpected_product_display_source") != std::string::npos, "unknown product display sources fail closed");
-    check(source.find("installed_locales") == std::string::npos, "script has no installed locale modification");
-    check(source.find("selected_locale") == std::string::npos, "script has no selected locale modification");
-    check(source.find("Process.enumerate") == std::string::npos, "script has no process injection");
-    check(source.find("reconnect") == std::string::npos, "script has no Agent reconnect");
-    check(source.find("zhCN") != std::string::npos && source.find("itIT") == std::string::npos, "Titan script locale boundary");
+void testNativeProtocolAndExports() {
+    bnp::native::SharedBlock block{};
+    block.abiVersion = bnp::native::ABI_VERSION;
+    block.size = sizeof(block);
+    block.productCount = 2;
+    equal(block.size, sizeof(bnp::native::SharedBlock), "native protocol size is stable");
+    check(sizeof(block) < 128 * 1024, "native shared mapping remains bounded");
+    check(offsetof(bnp::native::SharedBlock, readIndex) >
+        offsetof(bnp::native::SharedBlock, products), "native queue follows product configuration");
+    equal(bnp::native::EVENT_CAPACITY, 64U, "native event queue capacity");
+    equal(sizeof(bnp::native::Locale), 20U, "native locale wire layout");
+    const auto kernel = std::filesystem::path(L"C:\\Windows\\SysWOW64\\kernel32.dll");
+    const auto bytes = bnp::readFileBytes(kernel, 64 * 1024 * 1024);
+    if (bytes) {
+        check(bnp::native::validX86DllFile(kernel), "x86 DLL characteristics resolve at the correct COFF offset");
+        const auto exportRva = bnp::native::peExportRva(*bytes, "LoadLibraryW");
+        check(exportRva && *exportRva != 0, "x86 LoadLibraryW export resolves");
+        check(!bnp::native::peExportRva(*bytes, "BNetPatcherMissingExport").has_value(),
+            "missing PE export rejected");
+        const std::vector<std::uint8_t> truncated(bytes->begin(), bytes->begin() + 128);
+        check(!bnp::native::peExportRva(truncated, "LoadLibraryW").has_value(),
+            "truncated PE export data rejected");
+    }
 }
 
 void testAgentAdapter(const std::filesystem::path& signatures, const std::filesystem::path& agent) {
@@ -380,7 +387,7 @@ int main(int argc, char** argv) {
     testProtobufAndJson();
     testDiscovery();
     testSettingsAndLogging();
-    testScriptGeneration();
+    testNativeProtocolAndExports();
     testAgentAdapter(signatures, agent);
     if (failures) std::cerr << failures << " test(s) failed\n";
     else std::cout << "All tests passed\n";

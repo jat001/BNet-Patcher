@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
-project(BNetPatcher VERSION 0.1.0 LANGUAGES CXX)
+project(BNetPatcher VERSION 0.2.0 LANGUAGES CXX)
 
 include(FetchContent)
+include(ExternalProject)
 include(CTest)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -10,7 +11,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(BNP_BUILD_APP "Build the Windows tray application" ON)
-set(BNP_FRIDA_VERSION "17.32.1" CACHE STRING "frida-core devkit version")
+if(NOT BNP_PAYLOAD_GENERATOR)
+    if(MSVC_VERSION GREATER_EQUAL 1950)
+        set(BNP_PAYLOAD_GENERATOR "Visual Studio 18 2026" CACHE STRING "Generator for the x86 payload")
+    else()
+        set(BNP_PAYLOAD_GENERATOR "Visual Studio 17 2022" CACHE STRING "Generator for the x86 payload")
+    endif()
+endif()
 
 FetchContent_Declare(
     nlohmann_json
@@ -20,12 +27,37 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+FetchContent_Declare(
+    detours
+    URL "https://github.com/microsoft/Detours/archive/refs/tags/v4.0.1.tar.gz"
+    URL_HASH "SHA256=75df7f1f084acaf83c3b96a90328e93823c2506a97363d50556f1ee700c81f68"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR _bnp_no_cmake
+)
+FetchContent_MakeAvailable(detours)
+
+set(BNP_PAYLOAD_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/payload-build")
+ExternalProject_Add(native_payload
+    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/payload"
+    BINARY_DIR "${BNP_PAYLOAD_BINARY_DIR}"
+    CMAKE_GENERATOR "${BNP_PAYLOAD_GENERATOR}"
+    CMAKE_ARGS
+        -A Win32
+        "-DDETOURS_SOURCE_DIR=${detours_SOURCE_DIR}"
+        "-DBNP_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+    BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG>
+        --target agent-hook-x86 native-injection-probe native-test-target native-policy-tests
+    INSTALL_COMMAND ""
+    BUILD_ALWAYS TRUE
+)
+
 add_library(bnp_core
     src/utility.cpp
     src/product.cpp
     src/adapter.cpp
     src/settings.cpp
     src/logger.cpp
+    src/native_injector.cpp
 )
 target_include_directories(bnp_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(bnp_core PUBLIC nlohmann_json::nlohmann_json bcrypt)
@@ -37,27 +69,9 @@ if(MSVC)
 endif()
 
 if(BNP_BUILD_APP)
-    if(NOT WIN32)
-        message(FATAL_ERROR "The tray application is only available on Windows")
+    if(NOT WIN32 OR NOT MSVC)
+        message(FATAL_ERROR "The native tray application requires Windows and MSVC")
     endif()
-
-    FetchContent_Declare(
-        frida_devkit
-        URL "https://github.com/frida/frida/releases/download/${BNP_FRIDA_VERSION}/frida-core-devkit-${BNP_FRIDA_VERSION}-windows-x86_64.tar.xz"
-        URL_HASH "SHA256=ca40704c18bc1a1993a47dce7564e91d8630a80192773085135060d6ba2d5511"
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    )
-    FetchContent_MakeAvailable(frida_devkit)
-
-    set(FRIDA_INCLUDE_DIR "${frida_devkit_SOURCE_DIR}" CACHE INTERNAL "")
-    set(FRIDA_LIBRARY "${frida_devkit_SOURCE_DIR}/frida-core.lib" CACHE INTERNAL "")
-    if(NOT EXISTS "${FRIDA_LIBRARY}")
-        message(FATAL_ERROR "The frida-core devkit layout is not the expected static Windows x86_64 layout")
-    endif()
-
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/agent_hook.js" BNP_AGENT_HOOK_SOURCE)
-    configure_file(src/agent_script.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/agent_script.cpp" @ONLY)
-
     add_executable(BNet-Patcher WIN32
         src/main.cpp
         src/tray.cpp
@@ -65,16 +79,19 @@ if(BNP_BUILD_APP)
         src/process.cpp
         src/agent.cpp
         src/startup.cpp
-        "${CMAKE_CURRENT_BINARY_DIR}/agent_script.cpp"
     )
-    target_include_directories(BNet-Patcher PRIVATE "${FRIDA_INCLUDE_DIR}")
+    add_dependencies(BNet-Patcher native_payload)
     target_link_libraries(BNet-Patcher PRIVATE
-        bnp_core "${FRIDA_LIBRARY}"
-        comctl32 shell32 ole32 wbemuuid comsuppw setupapi user32 gdi32 advapi32
+        bnp_core comctl32 shell32 ole32 wbemuuid comsuppw user32 gdi32 advapi32
     )
-    if(MSVC)
-        target_compile_options(BNet-Patcher PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
-    endif()
+    target_compile_options(BNet-Patcher PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+    add_custom_target(copy_native_payload ALL
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/agent-hook-x86.dll"
+            "$<TARGET_FILE_DIR:BNet-Patcher>/agent-hook-x86.dll"
+    )
+    add_dependencies(copy_native_payload native_payload)
+    add_dependencies(BNet-Patcher copy_native_payload)
     add_custom_command(TARGET BNet-Patcher POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:BNet-Patcher>/signatures"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
@@ -86,11 +103,19 @@ endif()
 if(BUILD_TESTING)
     add_executable(bnp_tests tests/test_main.cpp)
     target_link_libraries(bnp_tests PRIVATE bnp_core)
-    if(MSVC)
-        target_compile_options(bnp_tests PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
-    endif()
-    if(BUILD_TESTING)
-        target_sources(bnp_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/agent_script.cpp")
-    endif()
+    target_compile_options(bnp_tests PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
     add_test(NAME bnp_unit_tests COMMAND bnp_tests "${CMAKE_CURRENT_SOURCE_DIR}/signatures")
+
+    add_executable(bnp_native_injection_tests tests/native_injection_tests.cpp)
+    target_link_libraries(bnp_native_injection_tests PRIVATE bnp_core)
+    target_compile_options(bnp_native_injection_tests PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+    add_dependencies(bnp_native_injection_tests native_payload)
+    add_test(NAME bnp_native_injection
+        COMMAND bnp_native_injection_tests
+            "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-test-target.exe"
+            "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-injection-probe.dll"
+    )
+    add_test(NAME bnp_native_policy
+        COMMAND "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-policy-tests.exe"
+    )
 endif()

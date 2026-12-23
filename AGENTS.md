@@ -9,11 +9,12 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 当前状态：
 
 - 设计已确认，可独立完成的核心技术研究已完成。
-- 提交 `2ece858` 保留了只读发现器、Frida/Win32 开发版和现有测试证据。
-- 2026-12-22 已确认后续迁移到 **x64 C++ 控制器 + x86 C++ Agent 插件 + WinUI 3/C++ WinRT**，移除 Frida 和 JavaScript；使用共享 Windows App SDK 1.8 Runtime。迁移尚未实施。
-- 旧实现的构建、依赖、测试命令和证据边界见 `docs/09-native-implementation.md`；新架构、体积实测和迁移顺序见 `docs/10-native-winui-reassessment.md`。
+- 原生内存引擎迁移已完成：x64 C++ 控制器、x86 C++ Agent 插件和静态 Detours，Frida 与 JavaScript 已移除。
+- 真实 Agent 早期对象层、多 CN 产品、晚附加加载卸载和控制器崩溃恢复已验证；真实自然有效输出和正式发布门槛仍未完成。
+- 当前主构建目录为 `build/native/`；实现与测试证据见 `docs/11-native-engine-migration.md`。
+- WinUI 3/C++ WinRT 共享 Runtime 迁移尚未开始；提交 `2ece858` 的旧 Frida 构建仅作回退。
 - `prototype/` 仅用于研究和回归，不是正式交付物，不随正式版分发。
-- 后续先完成原生内存引擎等价性和安全卸载，再迁移 WinUI 3；不要同时重写内存引擎和 UI，也不要继续扩展 Frida 作为最终路线。
+- 内存引擎已完成，后续再进行 WinUI 3 迁移；不要同时重写 UI 与内存策略，也不要恢复 Frida 作为最终路线。
 
 开始修改 Agent 钩子或产品策略前，必须阅读：
 
@@ -24,6 +25,7 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 5. `docs/07-research-findings.md`
 6. `docs/08-late-attach-research.md`
 7. `docs/10-native-winui-reassessment.md`
+8. `docs/11-native-engine-migration.md`
 
 `docs/06-decisions.md` 和 `docs/02-technical-design.md` 是实现基线；晚附加、有效输出和语言掩码发生描述差异时，以较新的 `docs/08-late-attach-research.md` 及同步后的技术设计为准。不得自行推翻已确认决策；确需改变时先说明原因并取得用户确认。
 
@@ -185,18 +187,18 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 
 实施顺序遵循 `docs/05-roadmap.md`：
 
-1. 保留提交 `2ece858` 作为回退点，先在无害测试进程中验证 x64 → x86 原生插件、IPC 和卸载；
-2. 在受控 Agent 9922 中验证原生 Detours 双层保护的等价性、断线和崩溃恢复；
-3. 等价性通过后移除 Frida、JavaScript 和脚本生成层并测量体积；
-4. 再迁移到 C++/WinRT WinUI 3 共享 Runtime，保留原生托盘和只读 CLI；
-5. 完成实际大小、资源、Runtime 缺失和便携目录验收；
-6. 条件允许时进行真实战网验收。
+1. 原生 x64 → x86 注入、IPC、双层对象保护和崩溃恢复已完成；
+2. Frida、JavaScript 和脚本生成层已移除，当前主程序与插件合计约 0.87 MiB；
+3. 下一步迁移到 C++/WinRT WinUI 3 共享 Runtime，保留原生托盘和只读 CLI；
+4. 完成真实自然有效输出、实际资源、Runtime 缺失和便携目录验收；
+5. 条件允许时进行真实战网验收。
 
-新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。提交 `2ece858` 的旧构建系统为根目录 `CMakeLists.txt` 和 `scripts/build.ps1`，命令见 `docs/09-native-implementation.md`；后续原生/WinUI 构建配置必须同步更新文档，不能继续把旧 Frida 依赖当作最终要求。
+新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。当前构建系统为根目录 `CMakeLists.txt`、`payload/CMakeLists.txt` 和 `scripts/build.ps1`，统一输出到 `build/native/`；命令与证据边界见 `docs/11-native-engine-migration.md`。
 
 必须区分以下证据：
 
-- Titan 有效输出层的隔离直接调用已验证固定 10 语言及 `mask=3`，原 ProductConfiguration 和官方缓存不变。
+- 原生 Detours 已在真实 Agent 早期解析中保护 Retail 与 Titan；Titan 固定 10 语言全部 `mask=3`，Retail 保留自身 11 语言。早期对象层通过不等于真实战网 UI、NGDP 或自然有效输出验收通过。
+- `ProductConfiguration +0x2DC` 可能是无独立 display 的备用对象而非空 vector，必须按 `docs/11-native-engine-migration.md` 验证完整备用形态，不能忽略非法布局。
 - Retail/Classic 的多产品测试只验证了从人为截断的临时输出恢复各自 supported 集合及掩码；它不是实际 CN 区域合并或真实战网会话验收。
 - 已安装语言不会被支持全集自动补回目前是更新验证的静态结论，不能替代真实取消、移除和重装测试。
 

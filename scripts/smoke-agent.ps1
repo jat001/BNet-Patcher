@@ -1,6 +1,9 @@
 param(
-    [string]$AgentPath = 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
+    [string]$AgentPath = 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe',
+    [switch]$EarlyAttach,
+    [switch]$CrashController
 )
+if ($CrashController) { $EarlyAttach = $true }
 
 # Research-only smoke: starts a temporary Agent without Battle.net or WoW.
 # Agent itself may persist normal product.db metadata; this script never restores official files.
@@ -10,19 +13,21 @@ $blocked = @(Get-Process Battle.net,Agent,Wow,WowClassic -ErrorAction SilentlyCo
 if ($blocked.Count) { throw 'Battle.net, Agent, or WoW is already running; isolated Agent smoke is refused.' }
 if (-not (Test-Path $AgentPath)) { throw "Agent sample not found: $AgentPath" }
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build'
-$smoke = Join-Path $build 'test-output\agent-smoke'
+$build = Join-Path $root 'build\native'
+$smokeName = $EarlyAttach ? 'agent-smoke-native-early' : 'agent-smoke-native-late'
+$smoke = Join-Path $build "test-output\$smokeName"
 Remove-Item $smoke -Recurse -Force -ErrorAction SilentlyContinue
 New-Item $smoke -ItemType Directory -Force | Out-Null
 $exe = Join-Path $smoke 'BNet-Patcher.exe'
 Copy-Item (Join-Path $build 'BNet-Patcher.exe') $exe
+Copy-Item (Join-Path $build 'agent-hook-x86.dll') (Join-Path $smoke 'agent-hook-x86.dll')
 Copy-Item (Join-Path $build 'signatures') (Join-Path $smoke 'signatures') -Recurse
 @'
 {
   "schema_version": 1,
   "protection_enabled": true,
   "launch_at_login": false,
-  "scan_interval_ms": 500,
+  "scan_interval_ms": 50,
   "log_maximum_bytes": 1048576,
   "log_retained_files": 3
 }
@@ -42,13 +47,28 @@ $tray = $null
 $productDatabase = Join-Path $env:ProgramData 'Battle.net\Agent\product.db'
 Copy-Item $productDatabase (Join-Path $smoke 'product.db.before') -Force
 try {
-    $agent = Start-Process -FilePath $AgentPath -ArgumentList '--session=bnet-patcher-native-smoke' -PassThru
-    Start-Sleep -Seconds 2
-    $agent.Refresh()
-    if ($agent.HasExited) { throw "Temporary Agent exited before late attach: $($agent.ExitCode)" }
+    if (-not $EarlyAttach) {
+        $agent = Start-Process -FilePath $AgentPath -ArgumentList '--session=bnet-patcher-native-smoke' -PassThru
+        Start-Sleep -Seconds 2
+        $agent.Refresh()
+        if ($agent.HasExited) { throw "Temporary Agent exited before late attach: $($agent.ExitCode)" }
+    }
     $tray = Start-Process -FilePath $exe -WorkingDirectory $smoke -PassThru
     $statePath = Join-Path $smoke 'state\state.json'
     $state = $null
+    if ($EarlyAttach) {
+        for ($i = 0; $i -lt 100; ++$i) {
+            if (Test-Path $statePath) {
+                try { $state = Get-Content $statePath -Raw | ConvertFrom-Json } catch { $state = $null }
+                if ($state -and $state.agent.status -eq 'not_running' -and $state.products.Count -eq 6) { break }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $state -or $state.agent.status -ne 'not_running' -or $state.products.Count -ne 6) {
+            throw 'Controller did not become ready before the temporary Agent was started.'
+        }
+        $agent = Start-Process -FilePath $AgentPath -ArgumentList '--session=bnet-patcher-native-smoke' -PassThru
+    }
     $ready = $false
     for ($i = 0; $i -lt 200; ++$i) {
         if (Test-Path $statePath) {
@@ -69,12 +89,60 @@ try {
         Start-Sleep -Milliseconds 100
     }
     if (-not $ready) { throw 'Native Agent did not become ready.' }
-    Start-Sleep -Seconds 2
+    if ($EarlyAttach) {
+        for ($i = 0; $i -lt 100; ++$i) {
+            $state = Get-Content $statePath -Raw | ConvertFrom-Json
+            if (@($state.products | Where-Object status -eq 'protected').Count -eq 2) { break }
+            if ($state.agent.status -eq 'error' -or @($state.products | Where-Object status -eq 'error').Count) {
+                throw "Early native protection reported an error: $($state.error)"
+            }
+            $agent.Refresh()
+            if ($agent.HasExited) { throw 'Temporary Agent exited during early protection.' }
+            Start-Sleep -Milliseconds 100
+        }
+        if (@($state.products | Where-Object status -eq 'protected').Count -ne 2) {
+            throw 'Early attach did not observe both CN products protected.'
+        }
+    } else {
+        Start-Sleep -Seconds 2
+    }
     $state = Get-Content $statePath -Raw | ConvertFrom-Json
     if ($state.agent.status -ne 'attached') { throw "Native Agent state regressed: $($state.agent.status) / $($state.error)" }
     $records = @(Get-Content (Join-Path $smoke 'logs\bnet-patcher.log') | ForEach-Object { $_ | ConvertFrom-Json })
-    if (@($records | Where-Object event -in @('agent_script_error', 'product_hook_error', 'agent_attach_error')).Count) {
+    if (@($records | Where-Object event -in @('agent_session_error', 'product_hook_error', 'agent_attach_error')).Count) {
         throw 'The native hook reported an attach, script, or product error.'
+    }
+    $protectionEvents = @($records | Where-Object event -eq 'product_protected')
+    if ($EarlyAttach) {
+        if ($state.agent.native.root_calls -lt 31 -or $state.agent.native.root_target_calls -ne 2) {
+            throw 'Early protection did not observe both target products at the root parser.'
+        }
+    }
+    if ($CrashController) {
+        Stop-Process -Id $tray.Id -Force
+        [void]$tray.WaitForExit(5000)
+        Start-Sleep -Milliseconds 1500
+        $agent.Refresh()
+        if ($agent.HasExited) { throw 'Agent exited after the controller crash watchdog ran.' }
+        Remove-Item $statePath -Force -ErrorAction SilentlyContinue
+        $tray = Start-Process -FilePath $exe -WorkingDirectory $smoke -PassThru
+        $replacementReady = $false
+        for ($i = 0; $i -lt 150; ++$i) {
+            if (Test-Path $statePath) {
+                try { $state = Get-Content $statePath -Raw | ConvertFrom-Json } catch { $state = $null }
+                if ($state -and $state.agent.status -eq 'error') {
+                    throw "Replacement controller failed after watchdog cleanup: $($state.error)"
+                }
+                if ($state -and $state.agent.status -eq 'attached' -and $state.agent.pid -eq $agent.Id) {
+                    $replacementReady = $true
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $replacementReady) { throw 'Replacement controller did not attach after watchdog cleanup.' }
+        Start-Sleep -Milliseconds 500
+        $state = Get-Content $statePath -Raw | ConvertFrom-Json
     }
     $trayWindow = [BnpAgentSmoke.Native]::FindWindow('BNet-Patcher.MessageWindow', 'BNet-Patcher')
     if ($trayWindow -eq [IntPtr]::Zero) { throw 'Tray window not found for detach test.' }
@@ -84,15 +152,15 @@ try {
     if ($agent.HasExited) { throw 'Agent exited when the tray detached.' }
     $startupAfter = (Get-ItemProperty $runKey -Name 'BNet-Patcher' -ErrorAction SilentlyContinue).'BNet-Patcher'
     if ($startupAfter -ne $startupBefore) { throw 'Agent smoke changed the Run registry value.' }
-    $protectionEvents = @($records | Where-Object event -eq 'product_protected')
     [PSCustomObject]@{
-        Mode = 'late-attach'
+        Mode = $CrashController ? 'early-controller-crash' : ($EarlyAttach ? 'early-attach' : 'late-attach')
         AgentPid = $agent.Id
         AgentVersion = $state.agent.version
         AgentSha256 = $state.agent.sha256
         Ready = $true
         CleanDetach = $true
         AgentSurvivedDetach = $true
+        ControllerCrashRecovered = [bool]$CrashController
         ProtectedCount = @($state.products | Where-Object status -eq 'protected').Count
         WaitingCount = @($state.products | Where-Object status -eq 'waiting').Count
         ProtectionLayers = @($protectionEvents | ForEach-Object { "$($_.uid):$($_.layer)" })
@@ -124,3 +192,4 @@ try {
     Remove-Item (Join-Path $build 'agent-smoke-agent.pid') -Force -ErrorAction SilentlyContinue
     Remove-Item $exe -Force -ErrorAction SilentlyContinue
 }
+exit 0

@@ -1,6 +1,6 @@
 # 技术路线与架构
 
-状态：目标架构已确认，迁移尚未实施。2026-12-22 复核后，最终目标改为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，详见 `10-native-winui-reassessment.md`。提交 `2ece858` 的 Frida/Win32 实现及验证记录保留在 `09-native-implementation.md`，不再代表最终交付技术栈。
+状态：原生内存引擎迁移已完成，WinUI 3 迁移尚未实施。2026-12-22 复核后，最终目标改为全 C++ 原生 Agent 插件与 WinUI 3 共享 Runtime，详见 `10-native-winui-reassessment.md`。当前原生实现与测试见 `11-native-engine-migration.md`。提交 `2ece858` 的 Frida/Win32 实现及验证记录仅作回退。
 
 ## 1. 目标实现栈
 
@@ -152,7 +152,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - 离线行为与在线行为一致；
 - 只有用户确认后的程序更新才能修改该列表；
 - 使 Titan 的有效支持语言和有效显示语言结果均为上述固定集合；通用语言项使用 `mask=3`，同时支持文本和语音。
-- 若 Agent 用空 display 覆盖表示“与支持语言相同”，允许保留该内部表示，不强制创建冗余向量。
+- 若 Agent 用备用对象或空 vector 表示“与支持语言相同”，允许保留该内部表示，不强制创建冗余向量；`+0x2DC` 的备用对象不得误按普通 vector 读写，详见 `11-native-engine-migration.md`。
 
 ### 其他中国 WoW 客户端
 
