@@ -168,7 +168,7 @@ function Get-DependencyDefinitions {
         },
         [pscustomobject]@{
             Key = 'xaml'; Label = '微软官方 C++ XAML targets 与最小运行依赖（WindowsXaml / UWP props / VCLibs.Desktop SDK）'
-            MissingDetail = '缺少官方 WindowsXaml C++ targets、Application Type Windows Store props 或 VCLibs.Desktop Extension SDK'
+            MissingDetail = '缺少官方 WindowsXaml C++ targets、Application Type Windows Store props 或 VCLibs.Desktop Extension SDK（位于 Microsoft SDKs\Windows Kits\10\ExtensionSDKs）'
             CandidateIds = @('Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging')
         }
     )
@@ -230,25 +230,51 @@ function Test-InstanceDependencies {
     $nugetOk = (Test-Path -LiteralPath $nugetVsTargets -PathType Leaf) -or (Test-Path -LiteralPath $nugetBtTargets -PathType Leaf)
 
     # 6. Microsoft's official MSBuild C++ XAML targets + UWP application type + VCLibs.Desktop Extension SDK
+    # Note: MSBuild resolves Extension SDKs under 'ExtensionSDKs' (no space) in Microsoft SDKs\Windows Kits\10,
+    # and Windows Kits\10 may use either 'ExtensionSDKs' or 'Extension SDKs'. Check both spellings.
     $xamlTargets = @(Get-ChildItem -Path (Join-Path $InstPath 'MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets') -ErrorAction SilentlyContinue)
     $uwpDefaultProps = @(Get-ChildItem -Path (Join-Path $InstPath 'MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Default.props') -ErrorAction SilentlyContinue)
     $uwpX64Props = @(Get-ChildItem -Path (Join-Path $InstPath 'MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Platforms\x64\Platform.props') -ErrorAction SilentlyContinue)
-    $vclibsSdk = Join-Path $MicrosoftSdksRoot 'Extension SDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml'
-    $vclibsSdkAlt = Join-Path $WindowsKitsRoot 'Extension SDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml'
-    $vclibsOk = (Test-Path -LiteralPath $vclibsSdk -PathType Leaf) -or (Test-Path -LiteralPath $vclibsSdkAlt -PathType Leaf)
+    $vclibsRelPaths = @(
+        'ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml',
+        'Extension SDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml'
+    )
+    $vclibsCandidates = @()
+    foreach ($rootDir in @($MicrosoftSdksRoot, $WindowsKitsRoot)) {
+        if ([string]::IsNullOrWhiteSpace($rootDir)) { continue }
+        foreach ($rel in $vclibsRelPaths) {
+            $candidate = Join-Path $rootDir $rel
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $vclibsCandidates += $candidate }
+        }
+    }
+    $vclibsOk = ($vclibsCandidates.Count -gt 0)
     $xamlOk = ($xamlTargets.Count -gt 0) -and ($uwpDefaultProps.Count -gt 0) -and ($uwpX64Props.Count -gt 0) -and $vclibsOk
+    $xamlMissingDetail = ''
+    if (-not $xamlOk) {
+        $missingParts = New-Object 'System.Collections.Generic.List[string]'
+        if ($xamlTargets.Count -eq 0) { $missingParts.Add("WindowsXaml targets ($InstPath\MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets)") }
+        if ($uwpDefaultProps.Count -eq 0) { $missingParts.Add("UWP Default.props ($InstPath\MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Default.props)") }
+        if ($uwpX64Props.Count -eq 0) { $missingParts.Add("UWP x64 Platform.props ($InstPath\MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Platforms\x64\Platform.props)") }
+        if (-not $vclibsOk) { $missingParts.Add("VCLibs.Desktop SDKManifest.xml (在 $MicrosoftSdksRoot 与 $WindowsKitsRoot 下的 ExtensionSDKs / Extension SDKs\Microsoft.VCLibs.Desktop\14.0 均未找到)") }
+        $xamlMissingDetail = '缺少: ' + ($missingParts -join '；')
+    }
 
     $satMap = @{
         msvc = $msvcOk; cmake = $cmakeAllOk; winsdk = $sdkOk
         msbuild = $msbuildOk; nuget = $nugetOk; xaml = $xamlOk
     }
+    $detailMap = @{ xaml = $xamlMissingDetail }
     $items = @()
     foreach ($def in (Get-DependencyDefinitions)) {
+        $detail = $def.MissingDetail
+        if (-not $satMap[$def.Key] -and $detailMap.ContainsKey($def.Key) -and $detailMap[$def.Key]) {
+            $detail = $detailMap[$def.Key]
+        }
         $items += [pscustomobject]@{
             Key = $def.Key
             Label = $def.Label
             Satisfied = [bool]$satMap[$def.Key]
-            MissingDetail = $def.MissingDetail
+            MissingDetail = $detail
             CandidateIds = $def.CandidateIds
         }
     }

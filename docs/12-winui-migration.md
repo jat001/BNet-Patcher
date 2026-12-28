@@ -110,7 +110,13 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 3.1 VS 必需组件（最小闭包安装方式与 GUI 备选对比）
 
-微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供；`Microsoft.VCLibs.Desktop` Extension SDK 的 `SDKManifest.xml` 由闭包内的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 提供（WebView2 在 `TargetPlatformIdentifier=UAP` 下会声明对该 Extension SDK 的引用，因此必须存在）。
+微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供；`Microsoft.VCLibs.Desktop` Extension SDK 的 `SDKManifest.xml` 由闭包内的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 提供。本机实测其安装路径为：
+
+```text
+%ProgramFiles(x86)%\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml
+```
+
+注意目录名是 **`ExtensionSDKs`（无空格）**，不同于 `Windows Kits\10\Extension SDKs`（有空格）；`build-deps-common.ps1` 在 `MicrosoftSdksRoot` 和 `WindowsKitsRoot` 下同时兼容 `ExtensionSDKs` 与 `Extension SDKs` 两种拼写。检查 `VCLibs.Desktop` 与真实编译一致（不是多余条件）：`.vcxproj` 设置 `DesktopCompatible=true` 后，官方 `Microsoft.Cpp.Common.props` 将 `CrtSDKReferenceInclude` 设为 `Microsoft.VCLibs.Desktop, Version=14.0`，官方 `Microsoft.CppBuild.targets` 再以 `<SDKReference Include="$(CrtSDKReferenceInclude)">` 触发 MSBuild Extension SDK 解析。
 
 **推荐入口（一键检测 + 只装缺失项）**：直接运行 `scripts/install-build-deps.ps1`（默认平台 `pwsh`：`pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1`；Windows PowerShell 5.1 同样兼容）。它会按文件是否具备判断 MSVC x64 工具链、CMake/Ninja、完整 Windows SDK、MSBuild、NuGet targets 与官方 XAML targets 是否已满足，只把缺失项传给微软官方安装器；缺 XAML targets 时自动按下面的 `ComponentGroup.MSIX.Packaging` 最小闭包补装。加 `-DryRun` 只预览计划和预估下载量，加 `-Yes`（或 `-Y`）绕过询问直接安装。它的全部检测与实例发现函数放在 `scripts/build-deps-common.ps1`，与 `build.ps1` 构建前检查共享同一份实现。
 
@@ -243,21 +249,28 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 6.1 构建与 CTest
 
-**本轮（依赖检测共享给 `build.ps1` 与构建前预检查）实测证据**：
+**本轮（修复 VCLibs `ExtensionSDKs` 路径误判并跑通标准全链路）实测证据**：
+
+- **误判根因**：用户安装 `MSIX.Packaging` 后，WindowsXaml targets 与 UWP props 均已就位，但脚本仍报 `xaml` 缺少。原因是共享脚本把 `VCLibs.Desktop` 的子目录写成了带空格的 `Extension SDKs`，而 `CRT.Appx.Desktop.140.Msi` 实际装到无空格的 `...\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml`。修复为同时兼容 `ExtensionSDKs` 与 `Extension SDKs`，并把 `xaml` 的 `MissingDetail` 细化为逐项列出具体缺失文件（`WindowsXaml targets` / `UWP Default.props` / `UWP x64 Platform.props` / `VCLibs.Desktop SDKManifest.xml` 及查找根目录）。
+- **双宿主检测一致**：修复后 `install-build-deps.ps1 -DryRun` 在 `pwsh` 7 与 Windows PowerShell 5.1 下均输出“构建依赖已全部就绪……无需安装任何组件”并以退出码 `0` 结束。
+- **标准全链路真实跑通（无任何沙箱参数）**：在本机真实 VS 实例上执行 `pwsh -File .\scripts\build.ps1 -Configuration Release` 和 Windows PowerShell 5.1 执行 `scripts\build.ps1 -Configuration Release`，两者均通过构建前预检查、完成 CMake/Ninja、NuGet `MSBuild Restore succeeded`、官方 XAML targets `MSBuild Build succeeded`、`StageWinUiApp` 生成 `build/native/app/`，CTest **4/4 全部通过（100%）**，退出码均为 `0`。
+- **路径与负例测试**：在 Temp 临时目录分别验证 `ExtensionSDKs`（无空格，`MicrosoftSdksRoot` 下）和 `Extension SDKs`（有空格，`WindowsKitsRoot` 下）均被正确识别为满足；VCLibs 缺失时 `MissingDetail` 只列出 `VCLibs.Desktop SDKManifest.xml` 不误报已有项；VS 路径整体不存在时 4 个子项全部准确列出。两宿主下均通过，测试后临时目录已删除。
+
+**上一轮（依赖检测共享给 `build.ps1` 与构建前预检查）历史证据**：
 
 - **DryRun 零回归**：`install-build-deps.ps1` 改为 dot-source `scripts/build-deps-common.ps1` 并调用共享 `Resolve-BuildDepsDirectories` / `Get-InstalledVsInstances` / `Select-BestVsInstance` 后，在本机真实环境执行 `install-build-deps.ps1 -Yes -DryRun` 的完整输出与重构前基线**逐字节一致**（`powershell.exe` 5.1 与 `pwsh` 7 各 1625 字节，`True` 相等，退出码 `0`，仍计划 1 个根组件 `MSIX.Packaging`、约 61 包 / 347.29 MiB）；模拟输入 `n` 取消时两宿主退出码均为 `2`；全部 6 个 `.ps1` 在 5.1 与 7 Parser 下均 0 错误。
-- **真实本机缺 XAML targets 时拦截**：本机尚未安装官方 XAML targets，运行 `build.ps1` 在 `powershell.exe -File` 与 `pwsh -File` 下均退出码 `1`，输出 `[缺少]` 的 XAML 项及原因并明确提醒运行 `install-build-deps.ps1`（含 `pwsh` 默认命令与 `powershell.exe` 5.1 命令）；`build/native/CMakeCache.txt` 时间戳不变，未调用安装器；在交互式 `&` 方式（`try/catch`）下抛出可捕获异常，PowerShell 宿主继续存活、未被 `exit` 关闭。
+- **真实本机缺 XAML targets 时拦截（当时用户尚未安装组件时的结果）**：用户安装官方 XAML targets 之前，运行 `build.ps1` 在 `powershell.exe -File` 与 `pwsh -File` 下均退出码 `1`，输出 `[缺少]` 的 XAML 项及原因并明确提醒运行 `install-build-deps.ps1`（含 `pwsh` 默认命令与 `powershell.exe` 5.1 命令）；`build/native/CMakeCache.txt` 时间戳不变，未调用安装器；在交互式 `&` 方式（`try/catch`）下抛出可捕获异常，PowerShell 宿主继续存活、未被 `exit` 关闭。
 - **隔离沙箱端到端验证（零真实安装、零真实编译写入）**：在 Temp 沙箱构造带空格的 VS 实例目录（假 `vswhere.exe`、`setup.exe` 探针、记录命令行参数并返回 0 的 `cmake.exe`/`ctest.exe`/`ninja.exe` 探针、完整的 SDK/VCLibs/UWP props 文件树，仅区分 XAML targets 有无），`build.ps1` 与 `install-build-deps.ps1` 通过参数指向沙箱目录运行；在 **5.1 与 `pwsh` 7 两套宿主下各跑一遍全部 7 组场景通过**：① 候选含 1 个仅缺 XAML 的实例与 1 个齐全实例时自动跳过前者选用后者并传对 `cmake`/`ctest`/`-DBNP_MSBUILD_EXE`/`-DBNP_PLATFORM_TOOLSET=v145` 参数；② `-Configuration Debug -SkipTests` 传 Debug 且不调用 `ctest`；③ 仅存在缺 XAML 实例时 `build.ps1` 退出 `1` 且不调用 `cmake`/`ctest`/`setup.exe`，同一环境下 `install-build-deps.ps1 -DryRun` 同样算出 `缺失依赖项数: 1` 且根组件为 `MSIX.Packaging`（共享逻辑一致性实证）；④ 无任何实例时提示 Build Tools 与 `install-build-deps.ps1` 并退出 `1`；⑤ 无 `vswhere.exe` 时经 `_Instances\*\state.json` 回退发现实例并正常走构建分支；⑥ `-VsInstallationPath` 覆盖生效；⑦ `cmake` 返回码 `7` 时正确传播 `CMake configure failed: 7` 且跳过 `ctest`。全程未修改系统 VS 安装，测试后沙箱已清理。
 
 **上一轮（删除 `NativeXaml.targets`、切换官方 MSBuild C++ XAML targets 与官方中文产品名）历史证据与边界**：
 
-- **前置拦截实测（符合预期）**：本机尚未在 VS 中安装官方 XAML targets 组件（程序与测试均不擅自修改用户 VS 安装；用户曾在 GUI 预览中查看 `.NET WinUI 应用开发工具`，发现其带出 C# 组件且预览总空间达 8.05 GB 后未执行安装）。实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出预期文件路径和安装方式，不会回退自写编排。
+- **前置拦截实测（历史记录：当时用户尚未在 VS 中安装官方 XAML targets 组件，现已安装并跑通）**：程序与测试均不擅自修改用户 VS 安装；用户曾在 GUI 预览中查看 `.NET WinUI 应用开发工具`，发现其带出 C# 组件且预览总空间达 8.05 GB 后未执行安装，之后改用最小闭包 `MSIX.Packaging` 安装。当时实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出预期文件路径和安装方式，不会回退自写编排。
 - **只读 `setup.exe export` 预演验证 `--add` 行为**：用 `.NET ProcessStartInfo.ArgumentList` 正确传递含空格路径参数运行 `setup.exe export`（纯只读，退出码 `0`），确认 `--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging` 会写入 `.vsconfig` 的 `components` 且无 `Cannot find` 警告，而 `--add PackageGroup.UWP.Common.Build`（`type=Group`）与 `--add Windows.Build`（`type=Vsix`）均记 Warning 并不写入 `.vsconfig`。
 - **官方 targets 真实编译验证（隔离沙箱模拟组件已安装路径，不写入系统 VS 目录）**：从 `catalog.json` 对应微软官方 CDN payload 下载并提取 `Windows.Build` VSIX、`VC.MSBuild.v180.Base/X64/X86.UWP` VSIX 与 `VC_CRT.Desktop.Appx.140.msi`（含外置 CAB）到 Temp 沙箱，仅在命令行通过标准 MSBuild 全局属性 `-p:VCTargetsPath`、`-p:_CppCommonExtensionTargets`（指向沙箱内微软官方未修改的 `v18.0\Microsoft.Windows.UI.Xaml.CPP.Targets`）、`-p:SDKExtensionDirectoryRoot` 模拟组件已安装后的文件位置，其余 MSBuild 参数与 `cmake/RunMsBuild.cmake` 完全一致，直接编译仓库真实 `ui/BNet-Patcher.WinUI.vcxproj`：
   - 清空 `winui-obj`/`winui-bin` 后从零 Release 构建：`Restore` 与 `Build` 均退出码 `0`，`/W4` 下 **0 警告、0 错误**；随后运行未修改的 `cmake/StageWinUiApp.cmake` 生成真实 `build/native/app/` 与 `build/native/` 输出。
   - 独立 Debug 构建（`Configuration=Debug`、`MultiThreadedDebug`）：`Restore` 与 `Build` 均退出码 `0`，**0 警告**；暂存到独立目录验证通过（测试后清理临时目录）。
 - **单元与策略测试**：在隔离目录以 `-DBNP_BUILD_APP=OFF` 编译最新 `bnp_core`（含新的 `product.cpp` 中文名与 `test_main.cpp` 新断言），CTest **3/3 通过**（`bnp_unit_tests`、`bnp_native_injection`、`bnp_native_policy`）；`bnp_bootstrap_tests.exe` 直接运行通过。`product.cpp` 中所有中文显示名与类型词另经 Python 脚本与战网官方缓存 `strings['zhCN']` 值做逐字相等比对，全部精确命中。
-- **尚待用户安装组件后补跑的一步**：用户通过上述推荐 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging`（或 GUI 的 `.NET WinUI 应用开发工具`）安装官方 targets 后，直接运行 `scripts\build.ps1 -Configuration Release` 即可走无任何沙箱参数的标准 Ninja + `RunMsBuild.cmake` + CTest 4/4 全链路；这一步在组件未安装前本机无法按标准路径执行。
+- **安装组件后的标准全链路补跑（已完成，见上方最新实测证据）**：用户安装 `MSIX.Packaging` 最小闭包后，已无沙箱参数地在 `pwsh` 7 和 Windows PowerShell 5.1 下跑通 `scripts\build.ps1 -Configuration Release` 标准 Ninja + `RunMsBuild.cmake` + CTest 4/4 全链路（期间修复了 VCLibs `ExtensionSDKs` 目录名误判）。
 
 **上一轮（`NativeXaml` 时期）历史证据（仅作参考，非本轮标准入口结果）**：当时 `scripts/build.ps1` Release 与独立 Debug 构建成功、CTest 4/4 通过、二次 Ninja 构建跳过 MSBuild。
 
