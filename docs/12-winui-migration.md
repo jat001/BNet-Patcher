@@ -33,9 +33,16 @@ x86 agent-hook-x86.dll（同目录原生插件，未改动）
 
 ### 1.1 界面内容与交互边界
 
-- 展示内容：总体状态 `InfoBar`（成功/警告/错误/信息四档 Fluent 严重级别）、Agent 状态与版本、最近成功配置刷新时间、简短错误（截断到 120–160 字符，悬停提示保留完整文本）、产品六列（产品、类型、区域、版本、状态、简短错误）和底部规则说明。
-- 窗口按钮固定为 4 个：重新扫描、暂停/恢复保护（暂停前弹确认）、打开日志目录、登录启动开关。由 UI Automation 验证按钮 AutomationId 集合恰好为 `LogsButton, PauseButton, RescanButton, StartupButton`，无语言安装、语言选择或更新按钮。
-- 暂停时底部明确提示“后续战网更新可能重新应用官方语言限制”；正常时说明语言安装、移除及文本/语音选择由战网管理，全球版和 PTR/Beta 不被修改。
+- 2026-12-29 视觉现代化改版（只改界面呈现与窗口图标，不改产品策略、控制器、内存引擎或生命周期）：Fluent Mica 画布上采用“开放 Hero 状态区 + 单张运行信息条 + 图标按钮行 + 一张产品表 + 底部规则说明”的分层结构，替代原先标题右侧文字 + 常驻 `InfoBar` + Agent 卡片三处重复状态文字的布局。明暗主题跟随系统，动态语义色经 `RootGrid.ActualTheme` / `ActualThemeChanged` 自适应。
+- 窗口与图标：保留系统原生标题栏（标题 `BNet-Patcher`）与 `MicaBackdrop`，内嵌品牌盾牌图标 `ui/app.ico`（经 `ui/app.rc` 原生 `<ResourceCompile>` 编译进 EXE，标题栏/任务栏通过 `WM_SETICON` 设置，发布目录仍不新增文件）。
+- **为什么不启用 `ExtendsContentIntoTitleBar` 或修改 `AppWindow.TitleBar` 颜色**（本轮实测结论）：一旦开启内容延伸到标题栏，或设置 `AppWindow.TitleBar` 的背景/按钮颜色，WinAppSDK 就会改用自绘标题栏按钮，使 `Minimize`、`Maximize`、`Close` 三个按钮出现在窗口 UIA `Descendants` 子树中，直接破坏下文“按钮集合恰好为 4 个”的硬约束；且标准标题栏设置透明背景色会被按不透明黑渲染。因此标题栏按钮与背景完全交由系统原生绘制（用户系统开启的个性化强调色标题栏尊重系统设置），UIA 只暴露 4 个业务按钮。
+- 顶部 Hero 状态区：54×54 圆角盾牌徽章 `HeroMedallion`（按绿/黄/红/灰四档切换自绘矢量盾牌对勾/时钟/感叹号/暂停图标与浅/深主题语义色，矢量 `Path` 图标不依赖 Segoe Fluent Icons 字体，Windows 10 同样清晰）+ 24pt 状态标题 `OverallSummaryText`（保护正常/等待或警告/未保护或错误/保护已暂停）+ 副标题 `OverallSubtitleText`（按 Agent 未运行、正在接管、不受支持等给出简明说明）。
+- 错误提示：无错误时完全 `Collapsed` 不占布局空间（原常驻 `InfoBar` 已移除）；有 `snap.error`（排除 `protection_paused_warning`）或开机启动错误时显示 `ErrorBanner`，内含 `ShortErrorText`（截断到 160 字符，悬停提示保留完整错误文本与开机启动详情），颜色按严重级别取红/黄语义色。
+- Agent 运行信息条：一张卡片内三栏加分隔细线——代理状态（状态圆点 `AgentStatusDot` + `AgentStatusText`，文本仍以 `Agent：` 开头）、版本号 `AgentVersionText`（无版本显示 `—`）、最近成功配置刷新 `LastRefreshText`（将控制器写入的 UTC ISO 时间 `YYYY-MM-DDTHH:MM:SSZ` 转换为本地时间 `YYYY-MM-DD HH:mm:ss` 显示，悬停提示保留 UTC 原文；无记录显示“暂无”）。
+- 窗口按钮固定为 4 个：重新扫描（`RescanButton`）、暂停/恢复保护（`PauseButton`，`AccentButtonStyle` 主按钮，图标与文字在暂停/恢复间切换，暂停前弹确认）、打开日志目录（`LogsButton`）、登录启动开关（`StartupButton`）。四个按钮均带自绘矢量图标与显式 `AutomationProperties.Name`，UIA 按钮 AutomationId 集合恰好为 `LogsButton, PauseButton, RescanButton, StartupButton`，按钮名称不含“语言”，无语言安装、语言选择或更新按钮。
+- 产品表：上方“产品保护状态”标题 + 右侧统计 `ProductSummaryText`（如 `共 6 个产品` / `已保护 2 / 共 6 个产品`）；圆角卡片内 6 列（产品、类型、区域、版本、状态、简短错误），6 个 `Header_*` AutomationId 与表头文本保持不变。列宽为星号比例 `26 / 12 / 7 / 12.5 / 17 / 25.5`、`ColumnSpacing=10`，表头宽度与 `ProductRows` 视口精确同步（扣除两侧 16/14 内边距），随窗口等比缩放、最小宽度 720 DIP 下本机 6 个产品名称/类型/版本/胶囊均完整显示。
+- 行样式与单元格：行最小高 44 DIP、行间细分隔线（末行无分隔线）、指针悬停淡色高亮（`weak_ref` 避免事件循环引用）；产品名 SemiBold 主色，类型/版本为次级色；区域列 `CN` 显示蓝色圆角标签芯片（其余 `Global`/`Unknown` 仍为 `regionName` 原文文本）；状态列为“状态圆点 + 简短状态文字”胶囊（如 `已保护`/`等待读取`/`全球版跳过`/`已暂停`/`错误`，完整 `productStatusLabel` 原文写入 UIA `Name` 与悬停提示，不截断无障碍信息）；简短错误非空时红色显示、为空显示 `—`，悬停提示保留完整错误。列表为空时显示引导提示 `EmptyProductsText`（不使用 `ProductRow_*` AutomationId）。
+- 暂停时底部 `FooterNoteText` 明确提示“保护已暂停：后续战网更新可能重新应用官方语言限制……”；正常时说明语言安装、移除及文本/语音选择由战网管理，全球版和 PTR/Beta 不被修改。
 - 图标只用绿、黄、红、灰表达总体状态；提示文字为单行 `BNet-Patcher - <简短状态>`；不展示多行产品信息或气泡面板。
 
 #### 产品显示名与类型列（官方中文译名）
@@ -191,28 +198,28 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 4. 实测体积与依赖
 
-### 4.1 `build/native/app/` 干净发布目录（Release，2026-12-23 实测）
+### 4.1 `build/native/app/` 干净发布目录（Release，2026-12-29 视觉现代化后实测）
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,075,712 |
+| `BNet-Patcher.exe` | 1,091,584 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
-| `MainWindow.xbf` | 3,454 |
-| `BNet-Patcher.pri` | 5,024 |
+| `MainWindow.xbf` | 8,785 |
+| `BNet-Patcher.pri` | 10,360 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **1,636,073（约 1.560 MiB / 1,597.73 KiB）** |
+| **合计（7 个文件，2 个目录）** | **1,662,612（约 1.586 MiB / 1,623.64 KiB）** |
 
-其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名与 `app.manifest` 后实测）：
+其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest` 与内嵌品牌图标 `app.ico` 后实测）：
 
-- 核心 EXE + x86 插件 = `1,224,192` 字节（约 1.167 MiB）。
-- PRI + XBF 合计仅 `9,170` 字节（约 9 KiB），与上一版字节数完全一致。
+- 核心 EXE + x86 插件 = `1,240,064` 字节（约 1.183 MiB）。
+- PRI + XBF 合计 `19,837` 字节（约 19.37 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录。
-- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录缩小到约 **1.57%**。
+- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.60%**。
 - 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）。
 
-研究预算 `2–8 MiB` 为估算区间，实测 `1.56 MiB` 低于该区间，满足“小型应用目录”目标，且未使用 UPX 或任何压缩。
+研究预算 `2–8 MiB` 为估算区间，实测约 `1.586 MiB` 低于该区间，满足“小型应用目录”目标，且未使用 UPX 或任何压缩。（2026-12-23 首次迁移基线值为 1,636,073 字节 / 约 1.560 MiB，属历史记录。）
 
 ### 4.2 二进制依赖（`dumpbin` 实测）
 
@@ -296,6 +303,17 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 边界说明：未为了测试卸载系统共享 Runtime，也未在自动化中点击真实错误弹窗（测试中 `showErrorDialog = false` 验证逻辑与文本，代码中的弹窗分支使用同一字符串与标准 `MB_OK | MB_ICONERROR` 原生对话框）。物理无 Runtime 机器上的弹窗外观尚未做人工截图验收。
 
 ### 6.3 WinUI 托盘、窗口、DPI 与 UIA 冒烟（`smoke-tray.ps1`）
+
+**2026-12-29 界面视觉现代化后的复测证据（最新结果）**：
+
+- **构建与 CTest**：`scripts/build.ps1 -Configuration Release` 分别在 `pwsh`（7.7.1）与 Windows PowerShell 5.1（`powershell.exe -File`）下通过构建前依赖检查、CMake/Ninja、官方 MSBuild C++ XAML targets 编译与 `StageWinUiApp`，MSBuild `/W4` **0 警告**，CTest **4/4** 通过。
+- **原生 `scripts/smoke-tray.ps1` 在本机 175% DPI 下的既有坐标限制（非本次回归）**：脚本写死 `SetWindowPos` 缩放到 `960x680` **物理像素**并断言误差 ≤4，而窗口最小拖动尺寸为 `720x480` **DIP**（`WM_GETMINMAXINFO` 的 `ptMinTrackSize` 对 `SetWindowPos` 同样生效）。本机窗口 DPI 为 168（175%），最小物理尺寸为 `1260x840`，因此原样脚本在 `960x680` 断言处报 `actual 1260x840`；核对未改动的 `HEAD` 常量与子类过程确认原版在同一显示器 DPI 下行为完全相同。
+- **按窗口 DPI 换算缩放尺寸的完整冒烟（仅在 Temp 临时副本中改测试尺寸与宿主 DPI 感知，仓库 `scripts/smoke-tray.ps1` 未改）**：临时副本将窄/宽目标尺寸改为按 `$windowDpi` 换算的 `900x560 DIP` 与 `1200x800 DIP` 物理像素，并在测试进程调用 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`（消除 `powershell.exe` 5.1 宿主自身 DPI 虚拟化对 `SetWindowPos` 的影响），随后执行 `smoke-tray.ps1 -RequireLocalBaseline`。在 **`pwsh` 与 Windows PowerShell 5.1** 下均完整通过：干净 7 文件目录、暂停态 gray/paused、不附加 Agent、托盘图标注册、原生标题栏含 `WS_THICKFRAME` 与 `WS_MAXIMIZEBOX`、DPI 感知为 PerMonitorV2（窗口 DPI 168）、托盘单击打开、`WM_CLOSE` 仅隐藏、第二实例退出码 0 并聚焦、菜单 `ID_OPEN`/`ID_TRAY_EXIT` 生效、菜单退出码 0 且无残留；UIA 在窄宽两个尺寸下均读到恰好 6 个表头（`Header_Product` 文本为“产品”、宽度均 >0 且不超出窗口右边界）和恰好 6 个产品行（`ProductRow_*`），变宽后 `Header_Status`/`Header_Error` 相对 X 显著右移；按钮集合恰好为 `LogsButton, PauseButton, RescanButton, StartupButton` 且名称不含“语言”；`AgentStatusText` 以 `Agent` 开头、`LastRefreshText` 非空、底部含“保护已暂停”；最小尺寸夹紧、`Run` 注册表前后不变。两次运行结束后残留 `BNet-Patcher` 进程均为 0。
+- **实机视觉截图核对**：在隔离临时目录以 `protection_enabled=false`（暂停、不附加 Agent）运行并设置内嵌图标后，通过 `PrintWindow(PW_RENDERFULLCONTENT)` 分别抓取浅色与暗色主题（暗色抓取在 `try/finally` 中临时切换 `AppsUseLightTheme` 并已复核恢复为 `1`，未改 `SystemUsesLightTheme`）在默认 `1040x700 DIP` 与最小宽度 `720 DIP` 下的真实窗口像素：浅色与暗色 Mica、卡片边框、Hero 徽章、胶囊与 CN 标签配色、暗色 `AccentButtonStyle` 浅蓝底深字（`TextOnAccentFillColorPrimaryBrush`）均对比清晰；最小宽度下 6 个产品全名、类型、CN、完整版本号与状态胶囊均无截断。
+- **只读 CLI 与二进制依赖**：`scripts/test-cli.ps1 -AgentPath 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'`（不带 `-RequireLocalBaseline`）在 `pwsh` 与 `powershell.exe` 5.1 下均通过（输出 `AgentVerified=True`，只读 `--scan`、非法参数拒绝、`--verify-agent` 签名校验均正常）；另对只读扫描结果复核 Titan 固定 10 语言全 `mask=3` 且不含 `itIT`、Retail 保留自身 11 语言。`dumpbin /dependents` 确认 EXE 导入 DLL 列表与下方 4.2 节完全一致，无动态 CRT、WebView2 或 Frida 依赖。
+- **本机硬编码分类基线漂移说明（环境变化，非代码改动）**：`test-cli.ps1 -RequireLocalBaseline` 当前在本机因 `wow_classic_anniversary` 被分类为 `CN / PATCH`（脚本按历史研究基线预期为 `Global / SKIP_GLOBAL`）而失败；只读扫描显示本机当前多个产品的 `.build.info`/缓存区域标签已变为 CN。本次仅改 `ui/` 界面文件，`src/`、`payload/`、`scripts/`、CMake 均无改动，该漂移属于本机安装状态相对历史研究基线的变化。另注意 `test-cli.ps1`、`build.ps1` 用 `throw` 终止而不调用 `exit`，在会话内用 `&` 调用后不应读取前一个原生进程遗留的 `$LASTEXITCODE` 判断成败。
+
+**以下为 2026-12-23 迁移时的历史证据（保留作追溯，非本轮新跑结果）**：
 
 - 冒烟脚本从暂存目录整目录复制（验证干净发布目录本身自足），在暂停配置下运行。本轮官方 targets 构建的 Release 暂存目录（`build/native/app/`）在 **PowerShell 7** 和 **Windows PowerShell 5.1**（`powershell.exe -File`）下均通过；Debug 官方 targets 暂存目录在 PowerShell 7 下也通过（测试后清理 Debug 临时目录）。
 - UIA 快照子进程的平台策略已改为：**优先使用默认平台 `pwsh`**（`Get-Command pwsh -CommandType Application`），仅当系统未安装 `pwsh` 时才回退内置 `powershell.exe`；子快照脚本自身同时兼容两种宿主，结果 JSON 用 `[IO.File]::WriteAllText`（无 BOM UTF-8）写入，消除 PS 5.1 / PS 7 `Set-Content -Encoding utf8` 默认是否带 BOM 的差异。
