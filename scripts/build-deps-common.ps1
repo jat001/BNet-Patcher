@@ -167,8 +167,8 @@ function Get-DependencyDefinitions {
             CandidateIds = @('Microsoft.VisualStudio.Component.NuGet.BuildTools')
         },
         [pscustomobject]@{
-            Key = 'xaml'; Label = '微软官方 C++ XAML targets 与最小运行依赖（WindowsXaml / UWP props / VCLibs.Desktop SDK）'
-            MissingDetail = '缺少官方 WindowsXaml C++ targets、Application Type Windows Store props 或 VCLibs.Desktop Extension SDK（位于 Microsoft SDKs\Windows Kits\10\ExtensionSDKs）'
+            Key = 'xaml'; Label = '微软官方 C++ XAML targets（WindowsXaml targets 与 UWP Windows Store x64 平台 props）'
+            MissingDetail = '缺少官方 WindowsXaml C++ targets 或 Application Type Windows Store x64 平台 props'
             CandidateIds = @('Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging')
         }
     )
@@ -177,8 +177,7 @@ function Get-DependencyDefinitions {
 function Test-InstanceDependencies {
     param(
         [string]$InstPath,
-        [string]$WindowsKitsRoot,
-        [string]$MicrosoftSdksRoot
+        [string]$WindowsKitsRoot
     )
 
     if ([string]::IsNullOrWhiteSpace($InstPath)) { throw 'Test-InstanceDependencies 的 InstPath 必须是非空实例目录路径。' }
@@ -229,33 +228,20 @@ function Test-InstanceDependencies {
     $nugetBtTargets = Join-Path $InstPath 'MSBuild\Current\Bin\NuGet.targets'
     $nugetOk = (Test-Path -LiteralPath $nugetVsTargets -PathType Leaf) -or (Test-Path -LiteralPath $nugetBtTargets -PathType Leaf)
 
-    # 6. Microsoft's official MSBuild C++ XAML targets + UWP application type + VCLibs.Desktop Extension SDK
-    # Note: MSBuild resolves Extension SDKs under 'ExtensionSDKs' (no space) in Microsoft SDKs\Windows Kits\10,
-    # and Windows Kits\10 may use either 'ExtensionSDKs' or 'Extension SDKs'. Check both spellings.
+    # 6. Microsoft's official MSBuild C++ XAML targets + UWP application type props (x64).
+    # This project uses AppContainer=false (WindowsAppContainer='false') and static CRT (/MT or /MTd), so
+    # Microsoft.CppBuild.targets' ComputeCrtSDKReference never emits an SDKReference item (verified via MSBuild
+    # evaluation: @(SDKReference) count is 0). Microsoft.VCLibs.Desktop Extension SDK is therefore NOT required.
     $xamlTargets = @(Get-ChildItem -Path (Join-Path $InstPath 'MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets') -ErrorAction SilentlyContinue)
     $uwpDefaultProps = @(Get-ChildItem -Path (Join-Path $InstPath 'MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Default.props') -ErrorAction SilentlyContinue)
     $uwpX64Props = @(Get-ChildItem -Path (Join-Path $InstPath 'MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Platforms\x64\Platform.props') -ErrorAction SilentlyContinue)
-    $vclibsRelPaths = @(
-        'ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml',
-        'Extension SDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml'
-    )
-    $vclibsCandidates = @()
-    foreach ($rootDir in @($MicrosoftSdksRoot, $WindowsKitsRoot)) {
-        if ([string]::IsNullOrWhiteSpace($rootDir)) { continue }
-        foreach ($rel in $vclibsRelPaths) {
-            $candidate = Join-Path $rootDir $rel
-            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $vclibsCandidates += $candidate }
-        }
-    }
-    $vclibsOk = ($vclibsCandidates.Count -gt 0)
-    $xamlOk = ($xamlTargets.Count -gt 0) -and ($uwpDefaultProps.Count -gt 0) -and ($uwpX64Props.Count -gt 0) -and $vclibsOk
+    $xamlOk = ($xamlTargets.Count -gt 0) -and ($uwpDefaultProps.Count -gt 0) -and ($uwpX64Props.Count -gt 0)
     $xamlMissingDetail = ''
     if (-not $xamlOk) {
         $missingParts = New-Object 'System.Collections.Generic.List[string]'
         if ($xamlTargets.Count -eq 0) { $missingParts.Add("WindowsXaml targets ($InstPath\MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets)") }
         if ($uwpDefaultProps.Count -eq 0) { $missingParts.Add("UWP Default.props ($InstPath\MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Default.props)") }
         if ($uwpX64Props.Count -eq 0) { $missingParts.Add("UWP x64 Platform.props ($InstPath\MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Platforms\x64\Platform.props)") }
-        if (-not $vclibsOk) { $missingParts.Add("VCLibs.Desktop SDKManifest.xml (在 $MicrosoftSdksRoot 与 $WindowsKitsRoot 下的 ExtensionSDKs / Extension SDKs\Microsoft.VCLibs.Desktop\14.0 均未找到)") }
         $xamlMissingDetail = '缺少: ' + ($missingParts -join '；')
     }
 
@@ -382,15 +368,15 @@ function Invoke-SetupProcess {
 }
 
 function Find-SatisfyingInstancePath {
-    param($Instances, [string]$PreferredPath, [string]$WindowsKitsRoot, [string]$MicrosoftSdksRoot)
+    param($Instances, [string]$PreferredPath, [string]$WindowsKitsRoot)
     if (-not [string]::IsNullOrWhiteSpace($PreferredPath) -and (Test-Path -LiteralPath $PreferredPath -PathType Container)) {
-        $deps = Test-InstanceDependencies -InstPath $PreferredPath -WindowsKitsRoot $WindowsKitsRoot -MicrosoftSdksRoot $MicrosoftSdksRoot
+        $deps = Test-InstanceDependencies -InstPath $PreferredPath -WindowsKitsRoot $WindowsKitsRoot
         if (@($deps | Where-Object { -not $_.Satisfied }).Count -eq 0) { return $PreferredPath }
     }
     foreach ($inst in $Instances) {
         if ([string]::IsNullOrWhiteSpace($inst)) { continue }
         if (-not (Test-Path -LiteralPath $inst -PathType Container)) { continue }
-        $deps = Test-InstanceDependencies -InstPath $inst -WindowsKitsRoot $WindowsKitsRoot -MicrosoftSdksRoot $MicrosoftSdksRoot
+        $deps = Test-InstanceDependencies -InstPath $inst -WindowsKitsRoot $WindowsKitsRoot
         if (@($deps | Where-Object { -not $_.Satisfied }).Count -eq 0) { return $inst }
     }
     return ''
@@ -400,8 +386,7 @@ function Resolve-BuildDepsDirectories {
     param(
         [string]$InstallerDirectory = '',
         [string]$PackagesMetadataDirectory = '',
-        [string]$WindowsKitsRoot = '',
-        [string]$MicrosoftSdksRoot = ''
+        [string]$WindowsKitsRoot = ''
     )
 
     $programFilesX86 = ${env:ProgramFiles(x86)}
@@ -417,15 +402,11 @@ function Resolve-BuildDepsDirectories {
     $resolvedWindowsKitsRoot = Join-Path $programFilesX86 'Windows Kits\10'
     if (-not [string]::IsNullOrWhiteSpace($WindowsKitsRoot)) { $resolvedWindowsKitsRoot = $WindowsKitsRoot }
 
-    $resolvedMicrosoftSdksRoot = Join-Path $programFilesX86 'Microsoft SDKs\Windows Kits\10'
-    if (-not [string]::IsNullOrWhiteSpace($MicrosoftSdksRoot)) { $resolvedMicrosoftSdksRoot = $MicrosoftSdksRoot }
-
     return [pscustomobject]@{
         DefaultInstallerDirectory = $defaultInstallerDir
         InstallerDirectory = $resolvedInstallerDir
         PackagesRoot = $packagesRoot
         WindowsKitsRoot = $resolvedWindowsKitsRoot
-        MicrosoftSdksRoot = $resolvedMicrosoftSdksRoot
     }
 }
 
@@ -467,8 +448,7 @@ function Get-InstalledVsInstances {
 function Select-BestVsInstance {
     param(
         [string[]]$Instances,
-        [string]$WindowsKitsRoot,
-        [string]$MicrosoftSdksRoot
+        [string]$WindowsKitsRoot
     )
 
     $bestInst = ''
@@ -477,7 +457,7 @@ function Select-BestVsInstance {
     $bestHasMsvc = $false
     foreach ($ip in $Instances) {
         if ([string]::IsNullOrWhiteSpace($ip) -or -not (Test-Path -LiteralPath $ip -PathType Container)) { continue }
-        $deps = Test-InstanceDependencies -InstPath $ip -WindowsKitsRoot $WindowsKitsRoot -MicrosoftSdksRoot $MicrosoftSdksRoot
+        $deps = Test-InstanceDependencies -InstPath $ip -WindowsKitsRoot $WindowsKitsRoot
         $missingCount = @($deps | Where-Object { -not $_.Satisfied }).Count
         $hasMsvc = [bool](@($deps | Where-Object { $_.Key -eq 'msvc' -and $_.Satisfied }).Count -gt 0)
         $isBetter = $false

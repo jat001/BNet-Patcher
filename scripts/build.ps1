@@ -9,7 +9,7 @@
   3. 完整 Windows 10/11 SDK（头文件、x64 库、UAP 元数据、References）
   4. MSBuild.exe
   5. NuGet restore targets
-  6. 微软官方 C++ XAML targets（WindowsXaml / UWP props / VCLibs.Desktop Extension SDK）
+  6. 微软官方 C++ XAML targets（WindowsXaml targets 与 UWP Windows Store x64 平台 props）
 只要有任一 VS / Build Tools 实例全部满足即选用该实例继续构建；若没有任何实例全部满足，则列出缺失明细，
 提醒用户先运行 scripts/install-build-deps.ps1，并以非零状态终止（抛异常，不调用 exit 关闭交互会话）。
 脚本不会自动安装依赖、不会修改用户的 VS 安装、不会下载语言包，也不会回退自写 XAML targets。
@@ -33,9 +33,6 @@
 .PARAMETER WindowsKitsRoot
 可选：指定 Windows Kits 10 根目录（默认 %ProgramFiles(x86)%\Windows Kits\10）。
 
-.PARAMETER MicrosoftSdksRoot
-可选：指定 Microsoft SDKs\Windows Kits\10 根目录（默认 %ProgramFiles(x86)%\Microsoft SDKs\Windows Kits\10）。
-
 .EXAMPLE
 pwsh -File .\scripts\build.ps1 -Configuration Release
 在默认平台 pwsh 中先检查依赖，再执行 Release 构建与测试。
@@ -51,8 +48,7 @@ param(
     [string]$VsInstallationPath = '',
     [string]$InstallerDirectory = '',
     [string]$PackagesMetadataDirectory = '',
-    [string]$WindowsKitsRoot = '',
-    [string]$MicrosoftSdksRoot = ''
+    [string]$WindowsKitsRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,8 +65,7 @@ if (-not (Test-Path -LiteralPath $commonDepsScript -PathType Leaf)) {
 $depDirs = Resolve-BuildDepsDirectories `
     -InstallerDirectory $InstallerDirectory `
     -PackagesMetadataDirectory $PackagesMetadataDirectory `
-    -WindowsKitsRoot $WindowsKitsRoot `
-    -MicrosoftSdksRoot $MicrosoftSdksRoot
+    -WindowsKitsRoot $WindowsKitsRoot
 
 $instances = @(Get-InstalledVsInstances -InstallerDirectory $depDirs.InstallerDirectory -PackagesRoot $depDirs.PackagesRoot)
 $preferredPath = ''
@@ -80,7 +75,7 @@ if (-not [string]::IsNullOrWhiteSpace($VsInstallationPath)) {
 }
 
 $satisfyingPath = Find-SatisfyingInstancePath -Instances $instances -PreferredPath $preferredPath `
-    -WindowsKitsRoot $depDirs.WindowsKitsRoot -MicrosoftSdksRoot $depDirs.MicrosoftSdksRoot
+    -WindowsKitsRoot $depDirs.WindowsKitsRoot
 
 if ([string]::IsNullOrWhiteSpace($satisfyingPath)) {
     $lines = New-Object 'System.Collections.Generic.List[string]'
@@ -92,9 +87,9 @@ if ([string]::IsNullOrWhiteSpace($satisfyingPath)) {
     $reportInst = $preferredPath
     $reportDeps = $null
     if (-not [string]::IsNullOrWhiteSpace($preferredPath)) {
-        $reportDeps = Test-InstanceDependencies -InstPath $preferredPath -WindowsKitsRoot $depDirs.WindowsKitsRoot -MicrosoftSdksRoot $depDirs.MicrosoftSdksRoot
+        $reportDeps = Test-InstanceDependencies -InstPath $preferredPath -WindowsKitsRoot $depDirs.WindowsKitsRoot
     } else {
-        $best = Select-BestVsInstance -Instances $instances -WindowsKitsRoot $depDirs.WindowsKitsRoot -MicrosoftSdksRoot $depDirs.MicrosoftSdksRoot
+        $best = Select-BestVsInstance -Instances $instances -WindowsKitsRoot $depDirs.WindowsKitsRoot
         if ($null -ne $best) {
             $reportInst = $best.Path
             $reportDeps = $best.Dependencies

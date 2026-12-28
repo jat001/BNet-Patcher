@@ -31,9 +31,6 @@
 .PARAMETER WindowsKitsRoot
 可选：指定 Windows Kits 10 根目录（默认 %ProgramFiles(x86)%\Windows Kits\10），用于检测 SDK 头文件、x64 库与 UAP 元数据。
 
-.PARAMETER MicrosoftSdksRoot
-可选：指定 Microsoft SDKs\Windows Kits\10 根目录（默认 %ProgramFiles(x86)%\Microsoft SDKs\Windows Kits\10），用于检测 VCLibs.Desktop Extension SDK。
-
 .EXAMPLE
 pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
 在默认平台 pwsh 中检测缺失依赖，列出清单并询问是否安装。
@@ -57,9 +54,7 @@ param(
 
     [string]$PackagesMetadataDirectory = '',
 
-    [string]$WindowsKitsRoot = '',
-
-    [string]$MicrosoftSdksRoot = ''
+    [string]$WindowsKitsRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,13 +71,11 @@ if (-not (Test-Path -LiteralPath $commonDepsScript -PathType Leaf)) {
 $depDirs = Resolve-BuildDepsDirectories `
     -InstallerDirectory $InstallerDirectory `
     -PackagesMetadataDirectory $PackagesMetadataDirectory `
-    -WindowsKitsRoot $WindowsKitsRoot `
-    -MicrosoftSdksRoot $MicrosoftSdksRoot
+    -WindowsKitsRoot $WindowsKitsRoot
 $defaultInstallerDir = $depDirs.DefaultInstallerDirectory
 $InstallerDirectory = $depDirs.InstallerDirectory
 $packagesRoot = $depDirs.PackagesRoot
 $resolvedWindowsKitsRoot = $depDirs.WindowsKitsRoot
-$resolvedMicrosoftSdksRoot = $depDirs.MicrosoftSdksRoot
 
 $setupExe = Join-Path $InstallerDirectory 'setup.exe'
 $vswhereExe = Join-Path $InstallerDirectory 'vswhere.exe'
@@ -106,11 +99,11 @@ $targetInstPath = ''
 $instanceDeps = $null
 
 if ($instances.Count -gt 0) {
-    $best = Select-BestVsInstance -Instances $instances -WindowsKitsRoot $resolvedWindowsKitsRoot -MicrosoftSdksRoot $resolvedMicrosoftSdksRoot
+    $best = Select-BestVsInstance -Instances $instances -WindowsKitsRoot $resolvedWindowsKitsRoot
     $bestInst = $best.Path
     $bestDeps = $best.Dependencies
 
-    $satisfyingPath = Find-SatisfyingInstancePath -Instances $instances -PreferredPath '' -WindowsKitsRoot $resolvedWindowsKitsRoot -MicrosoftSdksRoot $resolvedMicrosoftSdksRoot
+    $satisfyingPath = Find-SatisfyingInstancePath -Instances $instances -PreferredPath '' -WindowsKitsRoot $resolvedWindowsKitsRoot
     if (-not [string]::IsNullOrWhiteSpace($satisfyingPath)) {
         Write-Output ''
         Write-Output "构建依赖已全部就绪（位于 $satisfyingPath），无需安装任何组件。"
@@ -371,7 +364,7 @@ Write-Output ("安装器进程返回码: {0}（0=成功，3010=需重启但已�
 $preferred = $targetInstPath
 $timeoutSeconds = 1200
 $deadline = (Get-Date).AddSeconds($timeoutSeconds)
-$okPath = Find-SatisfyingInstancePath -Instances @($preferred) -PreferredPath $preferred -WindowsKitsRoot $resolvedWindowsKitsRoot -MicrosoftSdksRoot $resolvedMicrosoftSdksRoot
+$okPath = Find-SatisfyingInstancePath -Instances @($preferred) -PreferredPath $preferred -WindowsKitsRoot $resolvedWindowsKitsRoot
 
 while ([string]::IsNullOrWhiteSpace($okPath) -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
@@ -393,7 +386,7 @@ while ([string]::IsNullOrWhiteSpace($okPath) -and (Get-Date) -lt $deadline) {
     if ($mode -eq 'modify' -and -not [string]::IsNullOrWhiteSpace($preferred) -and -not $currentInstances.Contains($preferred)) {
         $currentInstances.Add($preferred)
     }
-    $okPath = Find-SatisfyingInstancePath -Instances $currentInstances -PreferredPath $preferred -WindowsKitsRoot $resolvedWindowsKitsRoot -MicrosoftSdksRoot $resolvedMicrosoftSdksRoot
+    $okPath = Find-SatisfyingInstancePath -Instances $currentInstances -PreferredPath $preferred -WindowsKitsRoot $resolvedWindowsKitsRoot
     if ([string]::IsNullOrWhiteSpace($okPath)) {
         $activeInstaller = @(Get-Process -Name setup, vs_installer, vs_buildtools -ErrorAction SilentlyContinue)
         if ($activeInstaller.Count -eq 0) {
@@ -415,7 +408,7 @@ if (-not [string]::IsNullOrWhiteSpace($okPath)) {
 Write-Output ''
 Write-Output ("安装器返回码为 {0}，且依赖自检仍未全部通过。" -f $exitCode)
 if ($mode -eq 'modify') {
-    $afterDeps = Test-InstanceDependencies -InstPath $targetInstPath -WindowsKitsRoot $resolvedWindowsKitsRoot -MicrosoftSdksRoot $resolvedMicrosoftSdksRoot
+    $afterDeps = Test-InstanceDependencies -InstPath $targetInstPath -WindowsKitsRoot $resolvedWindowsKitsRoot
     Write-Output '以下构建依赖仍缺失：'
     foreach ($d in $afterDeps) {
         if (-not $d.Satisfied) { Write-Output ("  - {0} ({1})" -f $d.Label, $d.MissingDetail) }

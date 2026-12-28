@@ -110,13 +110,9 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 3.1 VS 必需组件（最小闭包安装方式与 GUI 备选对比）
 
-微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供；`Microsoft.VCLibs.Desktop` Extension SDK 的 `SDKManifest.xml` 由闭包内的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 提供。本机实测其安装路径为：
+微软官方 C++ XAML targets（`Microsoft.Windows.UI.Xaml.CPP.Targets`、`8.21\Microsoft.Windows.UI.Xaml.CPP.Targets`、`Common.Targets` 等）由 VS 包 **`Microsoft.VisualStudio.Windows.Build`**（VSIX）提供；`Application Type\Windows Store` 的平台 props/targets 由同一依赖闭包内的 `Microsoft.VisualStudio.VC.MSBuild.v180.Base.UWP` / `X64.UWP` / `X86.UWP` 提供。依赖检查（与 `CMakeLists.txt` 配置前置检查一致）只要求这三类本项目实际导入/使用的文件存在：`MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets`、`MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Default.props` 与 `Platforms\x64\Platform.props`。
 
-```text
-%ProgramFiles(x86)%\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml
-```
-
-注意目录名是 **`ExtensionSDKs`（无空格）**，不同于 `Windows Kits\10\Extension SDKs`（有空格）；`build-deps-common.ps1` 在 `MicrosoftSdksRoot` 和 `WindowsKitsRoot` 下同时兼容 `ExtensionSDKs` 与 `Extension SDKs` 两种拼写。检查 `VCLibs.Desktop` 与真实编译一致（不是多余条件）：`.vcxproj` 设置 `DesktopCompatible=true` 后，官方 `Microsoft.Cpp.Common.props` 将 `CrtSDKReferenceInclude` 设为 `Microsoft.VCLibs.Desktop, Version=14.0`，官方 `Microsoft.CppBuild.targets` 再以 `<SDKReference Include="$(CrtSDKReferenceInclude)">` 触发 MSBuild Extension SDK 解析。
+**不检查 `Microsoft.VCLibs.Desktop` Extension SDK（本项目编译用不到）**：闭包里的 `Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi` 会把 `VCLibs.Desktop` 装到 `%ProgramFiles(x86)%\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\...`（无空格 `ExtensionSDKs`），但本项目根本不需要它。虽然 `DesktopCompatible=true` 会让 `Microsoft.Cpp.Common.props` 设置 `CrtSDKReferenceInclude`，官方 `Microsoft.CppBuild.targets` 中的 `ComputeCrtSDKReference` Target 触发条件却是 `'@(ClCompile)' != '' and '$(WindowsAppContainer)' == 'true' and '$(UseCrtSDKReference)' != 'false'`，且只有 `/MD`（`MultiThreadedDll`）或 `/MDd`（`MultiThreadedDebugDLL`）才会设置 `UseCrtSDKReferenceConfig` 生成 `<SDKReference>`。本项目 `AppContainerApplication=false` 且 `Link.AppContainer=false`（实测 MSBuild 求值 `WindowsAppContainer = 'false'`），并使用静态 CRT `/MT`（Release）/ `/MTd`（Debug），实测执行 `ComputeCrtSDKReference` 后 `@(SDKReference)` 数量为 **0**（若真触发 `/MT` + `WindowsAppContainer=true` 反而会被 `MSB8024` 报错拦下，真实构建 0 错误通过也印证该 Target 被跳过）。因此脚本只检查编译真正依赖的文件，不检查包 ID，也不检查这个用不到的 Extension SDK（同时移除不再需要的 `-MicrosoftSdksRoot` 参数）。
 
 **推荐入口（一键检测 + 只装缺失项）**：直接运行 `scripts/install-build-deps.ps1`（默认平台 `pwsh`：`pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1`；Windows PowerShell 5.1 同样兼容）。它会按文件是否具备判断 MSVC x64 工具链、CMake/Ninja、完整 Windows SDK、MSBuild、NuGet targets 与官方 XAML targets 是否已满足，只把缺失项传给微软官方安装器；缺 XAML targets 时自动按下面的 `ComponentGroup.MSIX.Packaging` 最小闭包补装。加 `-DryRun` 只预览计划和预估下载量，加 `-Yes`（或 `-Y`）绕过询问直接安装。它的全部检测与实例发现函数放在 `scripts/build-deps-common.ps1`，与 `build.ps1` 构建前检查共享同一份实现。
 
@@ -178,7 +174,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 ### 3.2 CMake 与脚本入口（配置阶段硬检查）
 
 - 标准入口不变：`& .\scripts\build.ps1 -Configuration Release`（或 `Debug`）。脚本默认平台为 `pwsh`（PowerShell 7），所有 `scripts/*.ps1` 同时兼容 Windows PowerShell 5.1（`powershell.exe`）。
-- **共享编译依赖前置检查**：`build.ps1` 在导入 `vcvars`、运行 CMake 配置或 MSBuild 之前，dot-source `scripts/build-deps-common.ps1` 执行与 `install-build-deps.ps1` **完全相同**的依赖检查（MSVC x64、CMake/Ninja、完整 Windows SDK、MSBuild.exe、NuGet.targets、官方 XAML targets / Windows Store props / `VCLibs.Desktop` Extension SDK 共 6 类）。通过 `vswhere -products *`（含 Build Tools，回退 `_Instances\*\state.json`）枚举全部实例并优先选依赖全满足的实例（也可用 `-VsInstallationPath` 指定优先实例）。
+- **共享编译依赖前置检查**：`build.ps1` 在导入 `vcvars`、运行 CMake 配置或 MSBuild 之前，dot-source `scripts/build-deps-common.ps1` 执行与 `install-build-deps.ps1` **完全相同**的依赖检查（MSVC x64、CMake/Ninja、完整 Windows SDK、MSBuild.exe、NuGet.targets、官方 XAML targets 与 UWP Windows Store x64 平台 props 共 6 类）。通过 `vswhere -products *`（含 Build Tools，回退 `_Instances\*\state.json`）枚举全部实例并优先选依赖全满足的实例（也可用 `-VsInstallationPath` 指定优先实例）。
 - **缺依赖只提醒不安装**：若没有任何实例全部满足，`build.ps1` 打印候选实例逐项 `[已具备]/[缺少]` 明细与原因，明确提醒先运行 `scripts/install-build-deps.ps1`（给出默认 `pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1` 与 5.1 `powershell.exe` 两条命令及 `-DryRun` / `-Yes` 用法），随后 `throw` 终止（直接 `pwsh -File` / `powershell.exe -File` 退出码为 `1`；交互式 `&` 调用抛出可捕获异常而**不会用 `exit` 关闭用户终端**）。**不自动调用安装器、不修改 VS、不下载、不回退自写 targets**。
 - `CMakeLists.txt` 也保留配置阶段的官方 targets 前置 `FATAL_ERROR`（供绕过 `build.ps1` 直接调 CMake 的场景），报错中同样指向 `scripts/install-build-deps.ps1` 与手动 `MSIX.Packaging` 最小闭包方案（含 GUI 备选 `.NET WinUI 应用开发工具` 及其 8 GB 体积提示）。
 - CMake 配置阶段执行一次 MSBuild `Restore`（获取 Foundation 头文件与 `Bootstrap.lib` 以编译 `bnp_bootstrap_tests`）。
@@ -249,12 +245,17 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 6.1 构建与 CTest
 
-**本轮（修复 VCLibs `ExtensionSDKs` 路径误判并跑通标准全链路）实测证据**：
+**本轮（移除用不到的 `VCLibs.Desktop` 检查，对齐真实编译与安装器行为）实测证据**：
 
-- **误判根因**：用户安装 `MSIX.Packaging` 后，WindowsXaml targets 与 UWP props 均已就位，但脚本仍报 `xaml` 缺少。原因是共享脚本把 `VCLibs.Desktop` 的子目录写成了带空格的 `Extension SDKs`，而 `CRT.Appx.Desktop.140.Msi` 实际装到无空格的 `...\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs.Desktop\14.0\SDKManifest.xml`。修复为同时兼容 `ExtensionSDKs` 与 `Extension SDKs`，并把 `xaml` 的 `MissingDetail` 细化为逐项列出具体缺失文件（`WindowsXaml targets` / `UWP Default.props` / `UWP x64 Platform.props` / `VCLibs.Desktop SDKManifest.xml` 及查找根目录）。
-- **双宿主检测一致**：修复后 `install-build-deps.ps1 -DryRun` 在 `pwsh` 7 与 Windows PowerShell 5.1 下均输出“构建依赖已全部就绪……无需安装任何组件”并以退出码 `0` 结束。
+- **MSBuild Target 实证 VCLibs.Desktop 不参与本项目构建**：用真实 `MSBuild.exe` 对 `ui/BNet-Patcher.WinUI.vcxproj`（`Release|x64`、`v145`）执行 `ComputeCrtSDKReference` 依赖调用，输出 `WindowsAppContainer = 'false'`、`@(SDKReference)` 数量为 **0**、退出码 `0`（`MSB8024` 未触发）。此前把 `VCLibs.Desktop` 当作必需项源于“WebView2 在 UAP 下会引用它”的未验证假设；现从 `Test-InstanceDependencies` 中移除 VCLibs 判定并删除 `-MicrosoftSdksRoot` 参数，只检查 `WindowsXaml` targets、`Windows Store\10.0\Default.props` 与 `Platforms\x64\Platform.props` 三项实际文件。
+- **去掉 VCLibs 检查后的复测结果**：`install-build-deps.ps1 -DryRun` 在 `pwsh` 7 与 Windows PowerShell 5.1 下均输出全部就绪并退出 `0`；`build.ps1 -Configuration Release` 在两宿主下均通过构建前检查、MSBuild 官方 targets 构建成功、CTest **4/4** 通过并退出 `0`；隔离文件沙箱（含完整 MSVC/CMake/SDK/MSBuild/NuGet 假文件但**完全没有 VCLibs Extension SDK**）验证三项 XAML 文件齐全时 6 类依赖全部满足，任意缺少其中一项时 `xaml` 不满足且 `MissingDetail` 只列出实际缺失的那一项路径。
+
+**上一轮（修复 VCLibs `ExtensionSDKs` 路径误判并跑通标准全链路）历史证据（其中 VCLibs 目录兼容方案已被本轮彻底移除 VCLibs 检查取代）**：
+
+- **当时误判根因与处理**：用户安装 `MSIX.Packaging` 后，WindowsXaml targets 与 UWP props 均已就位，但脚本仍报 `xaml` 缺少，原因是脚本把 `VCLibs.Desktop` 子目录写成了带空格的 `Extension SDKs`（实际装在无空格 `ExtensionSDKs`）。当时先修复为兼容两种拼写并细化缺失明细，随后经进一步 MSBuild Target 验证确认本项目根本不用 VCLibs Extension SDK，遂按上方最新证据直接移除了该项检查。
+- **双宿主检测一致（当时）**：修复后 `install-build-deps.ps1 -DryRun` 在 `pwsh` 7 与 Windows PowerShell 5.1 下均输出“构建依赖已全部就绪……无需安装任何组件”并以退出码 `0` 结束。
 - **标准全链路真实跑通（无任何沙箱参数）**：在本机真实 VS 实例上执行 `pwsh -File .\scripts\build.ps1 -Configuration Release` 和 Windows PowerShell 5.1 执行 `scripts\build.ps1 -Configuration Release`，两者均通过构建前预检查、完成 CMake/Ninja、NuGet `MSBuild Restore succeeded`、官方 XAML targets `MSBuild Build succeeded`、`StageWinUiApp` 生成 `build/native/app/`，CTest **4/4 全部通过（100%）**，退出码均为 `0`。
-- **路径与负例测试**：在 Temp 临时目录分别验证 `ExtensionSDKs`（无空格，`MicrosoftSdksRoot` 下）和 `Extension SDKs`（有空格，`WindowsKitsRoot` 下）均被正确识别为满足；VCLibs 缺失时 `MissingDetail` 只列出 `VCLibs.Desktop SDKManifest.xml` 不误报已有项；VS 路径整体不存在时 4 个子项全部准确列出。两宿主下均通过，测试后临时目录已删除。
+- **路径与负例测试（当时）**：在 Temp 临时目录验证了当时 `ExtensionSDKs` 与 `Extension SDKs` 两种拼写路径判定与缺失明细逻辑；两宿主下均通过，测试后临时目录已删除。
 
 **上一轮（依赖检测共享给 `build.ps1` 与构建前预检查）历史证据**：
 
