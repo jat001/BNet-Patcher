@@ -133,10 +133,10 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 - **ID 与类型**：`Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging`，`catalog.json` 中 **`type='Component'`（不是 `Workload`）**，直接依赖只有 `PackageGroup.MSIX.Shared`（非 Optional），`IncludeRecommended` 默认 `false`。
 - **实测只读预演验证**：运行 `setup.exe export --installPath <本机实例路径> --config <temp.vsconfig> --quiet --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging`（纯只读，只写临时 `.vsconfig`，不安装）退出码 `0`，日志只有 `Adding packages from --add` 而无 `Cannot find` 警告；生成的 `.vsconfig` 的 `components` 数组仅比基线多出这一项。对照测试中传 `PackageGroup.UWP.Common.Build`（`type=Group`）或 `Windows.Build`（`type=Vsix`）均报 `Cannot find package ... in product graph` 且不进入 `.vsconfig`（它们不在 `allSelectables`）。
-- **闭包内容（严格按当前机器已装集合与 `18.13.12501.278` 版本计算）**：
-  - 新增 **61 个包**（按包 ID 大小写不敏感闭包计算，含 `vcvars.ARM64_X64.Shortcuts`），精确增量下载 **364,156,351 字节（347.29 MiB / 364.2 MB）**（约为 GUI 方案 1.87 GB 下载的 1/5；VS 界面「要求的总空间」还包含缓存/临时/回滚占用，具体数值以安装器执行时的 Plan 为准，但远低于 8.05 GB）。
+- **闭包内容（按 x64 实例适用变体过滤闭包与安装前真实已装集合计算，并与微软安装器日志核对一致）**：
+  - 新增 **59 个包 ID** 记录到实例清单：其中 **53 个为实际下载安装的 payload 包**（对应 80 个含语言/架构限定的包实例）、**6 个为零 payload 的 `Group`/`Component` 元包记录**；精确增量下载 **365,605,945 字节（348.67 MiB）**。该结果已与微软安装器自身日志 `dd_installer_elevated_20261225011153.log` 逐项比对：**59 个新增 ID 与 `state.packages.json` 的安装前后差集完全相等，payload 总字节一字节不差**。（早期文档写的“61 包 / 347.29 MiB”是旧脚本只按包 ID 建表、把 `MinShell.Targeted` 错选为 `arm64` 变体而未按本机适用性过滤的结果：混入了 `vcvars.ARM64_X64.Shortcuts` 与捷克语 `MinShell.Resources.arm64`，并漏掉了早已安装、无需下载的 `MinShell.Resources.x64` 路径统计口径。）
   - **闭包中所有 `type='Component'` 的包只有 `ComponentGroup.MSIX.Packaging` 自身这 1 个**，`type='Workload'` 的包为 **0 个**。也就是说安装后用户在「单个组件」的「安装详细信息」里不会看到 `.NET Framework 4.8 SDK`、C# Roslyn、ClickOnce、SQL CLR、图形编辑器、.NET 分析工具等子组件；已勾选的用户原有项（MSVC、CMake、SDK 28000、.NET 运行时等）不受影响。
-  - 闭包必需的 4 类官方文件包全部在列：`Windows.Build` VSIX（4.24 MiB）、`VC.MSBuild.v180.Base/X64/X86.UWP`、`Microsoft.VisualCpp.CRT.Appx.Desktop.140.Msi`。
+  - 闭包中实际提供本项目所需文件的官方包：`Windows.Build` VSIX（提供 `WindowsXaml` C++ targets）与 `VC.MSBuild.v180.Base/X64/X86.UWP`（提供 `Application Type\Windows Store` 平台 props）。闭包还附带 `CRT.Appx` 系列 MSI（其中含 `VCLibs` Extension SDK），但本项目 `/MT`、`AppContainer=false` 编译并不使用它们。
   - 如实说明闭包中额外附带的非构建核心项：最大项是 `PackageGroup.MSIX.Shared` 固定依赖带来的 `Microsoft.Net.CoreSDK.50`（.NET 5.0 SDK MSI，下载约 122.35 MiB），以及 `UWP.Common.Build` / MSIX 工具链附带的调试器 `CoreClr`/`OneCore` VSIX 与 `Windows.Tools` VSIX/MSI（合计约百余 MiB 下载）和一个 `Windows.SDK.BuildTools 26100` NuGet（约 21.5 MiB）。这些均由 VS Installer 官方解析、安装和登记，之后可以用 `setup.exe modify --installPath <同一路径> --remove Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive` 原路移除（关闭 VS Installer 窗口后执行）。
 
 #### 备选（只用图形界面、不想敲命令）：「单个组件」勾选 `.NET WinUI 应用开发工具`
@@ -147,8 +147,8 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 #### “最小依赖”的精确口径与干净系统边界（勿混用）
 
-- **347 MiB 只是“本机增量”不是“独立完整闭包”**：上述 60 包 / 347.29 MiB 是假设机器上**已经装有** MSVC x64 编译工具、CMake/Ninja、MSBuild.exe、CoreEditor/MinShell 以及完整 Windows 11 SDK（本机为 `10.0.28000`）后新增的包数与下载量。
-- **干净系统只装 VS Installer + `MSIX.Packaging` 不能构建本项目**：把已装包集合置为空集重新计算其完整非 Optional 闭包，得到 207 个包、payload 下载约 794.7 MiB（约 0.83 GB），且该闭包内：
+- **348.67 MiB 只是“本机增量”不是“独立完整闭包”**：上述 59 个新增包 ID（53 个下载包）/ 348.67 MiB 是机器上**已经装有** MSVC x64 编译工具、CMake/Ninja、MSBuild.exe、CoreEditor/MinShell（含对应 x64 语言资源）以及完整 Windows 11 SDK（本机为 `10.0.28000`）后新增的包数与下载量，经微软安装器实际日志逐项验证一致。
+- **干净系统只装 VS Installer + `MSIX.Packaging` 不能构建本项目**：把已装包集合置为空集按早期未区分变体的非 Optional 闭包口径计算，得到 207 个包、payload 下载约 794.7 MiB（约 0.83 GB），且该闭包内（以下为空集静态口径历史数据）：
   - 没有任何 MSVC 编译器包（`VC.Tools` 数量为 0，没有 `cl.exe`/`link.exe`/MSVC 头文件；只有 MSBuild 的 C++ 任务扩展 `VC.MSBuild.v180.Base`）；
   - 没有任何 CMake / Ninja 包；
   - 没有任何完整 Windows SDK 本体安装包（`Win11SDK`/`Win10SDK` 数量为 0，缺少 `Include`/`Lib`/`UnionMetadata`；只有含 `makepri.exe` 等工具的 `Windows.SDK.BuildTools` NuGet）；
@@ -245,7 +245,15 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ### 6.1 构建与 CTest
 
-**本轮（移除用不到的 `VCLibs.Desktop` 检查，对齐真实编译与安装器行为）实测证据**：
+**本轮（闭包计划按实例/系统架构与语言过滤 catalog 变体）实测证据**：
+
+- **修复原因（对应用户截图“1 个根组件却写约 2 个包、0.88 MiB”）**：用户已装好 `MSIX.Packaging` 后，旧脚本闭包展开仍算出 2 个“未安装底层包”（`vcvars.arm64_x64.Shortcuts` 1,331 字节 + `MinShell.Resources.arm64` 的 `cs-CZ` 变体 916,251 字节 = 917,582 字节 ≈ 0.88 MiB）。原因是 `catalog.json` 中同一个包 ID 有多条变体（如 `MinShell.Targeted` 有 `productArch=arm64`、`(x64, machineArch=ARM64)`、`(x64, machineArch=x64)`、`x86` 四行；`MinShell.Resources.arm64` 有 14 种语言行），旧 `Initialize-CatalogMap` 只按 `id` 建表、同版本保留第一条，结果拿了排在第一条的 **ARM64 变体**依赖表，且未过滤 `machineArch=arm64` 的不适用包；而微软安装器在本机（x64 OS、`productArch=x64`、已装语言 `en-US`/`zh-CN`/`zh-TW`）根本不会安装这 2 个包。
+- **修复方式**：新增 `Get-PackageApplicabilityContext`（优先从目标实例 `_Instances\<id>\state.json` 的 `product.productArch` 与 `state.packages.json` 已安装非 neutral `language` 读取实例架构与语言，按 `$env:PROCESSOR_ARCHITECTURE` 计算机兼容 `machineArch` 集：`x64` 主机兼容 `x64`/`x86`、`arm64` 主机兼容 `arm64`/`x64`/`x86`）。`Initialize-CatalogMap` 先按 `id` 分组，依次过滤 `productArch`（空/`neutral`/等于实例 `productArch`）、`machineArch`（空或在兼容集内）、`language`（优先已装语言匹配项，无匹配则用无语言/`neutral` 项；纯未安装语言资源包整条排除），再在剩余候选中取最新版本，对其依赖取并集（仍跳过 `type='Optional'`/`'Recommended'`，字符串值仅为版本范围或空串不再误当 `type`）、对 payload 大小按所选变体求和；无适用变体的包 ID 不进 `DepsMap`，闭包遍历自动跳过。`install-build-deps.ps1` 统一查找目标实例的 `$instStateDir` 并传给全部 `Initialize-CatalogMap` 调用与基线读取。
+- **与微软安装器日志 100% 精确对账（本机真实 catalog + 安装器原始计划日志）**：解析微软安装器安装 `MSIX.Packaging` 时写下的 `dd_installer_elevated_20261225011153.log`（计划引擎逐包 `CurrentState`/`PlannedAction`），安装前 `CurrentState: Present` 共 **615** 个不同包 ID，安装后当前 `state.packages.json` 共 **674** 个（安装前 615 个全部保留，净增 **59** 个新 ID，其中 `PlannedAction: Install` 且原先 `Absent` 的 payload 包为 **53** 个 ID / **80** 个包实例）。用修复后的 `Initialize-CatalogMap` + `Resolve-ComponentPlan` 以安装前 615 个 `Present` ID 为基线计算 `MSIX.Packaging`，在 `pwsh` 7 和 Windows PowerShell 5.1 下均得到：`RootIds=1`（`MSIX.Packaging`）、`NewPackageCount=59`、`NewPackageIds` 与微软安装器净新增的 59 个 ID **双向差集均为 0（集合完全相等）**、`EstimatedDownloadBytes=365,605,945`（**348.67 MiB**，与微软实际下载的 80 个包实例 payload 总字节 **一字节不差**）。
+- **已安装场景零误报**：以当前真实 `state.packages.json`（674 个 ID）为基线时，`MSIX.Packaging` 适用闭包为 **209** 个 ID（旧闭包 210 个：去掉 2 个不适用包 `vcvars.arm64_x64.Shortcuts`、`MinShell.Resources.arm64`，补上 1 个 x64 适用项 `MinShell.Resources.x64`），闭包内 209 个全部在已安装集合中，`Resolve-ComponentPlan` 返回 `RootIds=0`、`NewPackageCount=0`、`EstimatedDownloadBytes=0`（两宿主一致）。安装器日志另证实本机没有任何已安装包 `productArch` 为 `arm64/x86`、`machineArch` 为 `arm64` 或非安装语言（如 `cs-CZ`）的卫星资源包。
+- **补充说明闭包差异模型边界**：VS 安装器除 `Optional` 外默认还包含 `Recommended`（本机 `state.json` 的 `includeRecommended` 为 `"1"`）并会按 `conditions`（如 OS 版本范围）进一步跳过个别包（例如本机 Windows `10.0.28000.0` 下 4 个 `Microsoft.Net.4.8.FullRedist*` 因 OS 版本不支持未安装）。对已有实例的增量计划本脚本使用**实际已装包集合 `state.packages.json`** 做基线，不受 Recommended 闭包口径影响；闭包展开仍保持项目既定的“最小非 Optional/非 Recommended 闭包”策略不变。
+
+**上一轮（移除用不到的 `VCLibs.Desktop` 检查，对齐真实编译与安装器行为）实测证据**：
 
 - **MSBuild Target 实证 VCLibs.Desktop 不参与本项目构建**：用真实 `MSBuild.exe` 对 `ui/BNet-Patcher.WinUI.vcxproj`（`Release|x64`、`v145`）执行 `ComputeCrtSDKReference` 依赖调用，输出 `WindowsAppContainer = 'false'`、`@(SDKReference)` 数量为 **0**、退出码 `0`（`MSB8024` 未触发）。此前把 `VCLibs.Desktop` 当作必需项源于“WebView2 在 UAP 下会引用它”的未验证假设；现从 `Test-InstanceDependencies` 中移除 VCLibs 判定并删除 `-MicrosoftSdksRoot` 参数，只检查 `WindowsXaml` targets、`Windows Store\10.0\Default.props` 与 `Platforms\x64\Platform.props` 三项实际文件。
 - **去掉 VCLibs 检查后的复测结果**：`install-build-deps.ps1 -DryRun` 在 `pwsh` 7 与 Windows PowerShell 5.1 下均输出全部就绪并退出 `0`；`build.ps1 -Configuration Release` 在两宿主下均通过构建前检查、MSBuild 官方 targets 构建成功、CTest **4/4** 通过并退出 `0`；隔离文件沙箱（含完整 MSVC/CMake/SDK/MSBuild/NuGet 假文件但**完全没有 VCLibs Extension SDK**）验证三项 XAML 文件齐全时 6 类依赖全部满足，任意缺少其中一项时 `xaml` 不满足且 `MissingDetail` 只列出实际缺失的那一项路径。

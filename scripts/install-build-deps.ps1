@@ -8,6 +8,8 @@
   1. 以“文件是否存在/工具是否可用”判定每项依赖是否已满足，只要文件已具备就绝不重复安装对应组件
      （例如官方 C++ XAML targets 已通过其它方式装好时，不会重复安装 MSIX targets 组）。
   2. 对需要补装的组件，结合安装器 catalog 的非 Optional/非 Recommended 依赖闭包做差集与子集去重：
+     闭包展开时按目标实例的 productArch、本机兼容 machineArch 与已安装语言过滤 catalog 中的架构/语言变体，
+     与微软安装器的适用性过滤保持一致，不会把本机不适用的 ARM64 或其它语言资源包算进预估新增下载；
      闭包已被其他已选根组件或已安装包覆盖的候选根不再重复传给安装器。
   3. 有现成 VS 实例时，在现有实例上只补缺失部分，不新建实例。
      没有任何 VS 实例时，安装微软官方 Visual Studio Build Tools（官方默认路径，不传 --installPath）。
@@ -160,6 +162,22 @@ foreach ($mi in $missingItems) {
     }
 }
 
+# Locate the target instance's state metadata directory (for baseline and applicability filtering).
+$instStateDir = ''
+if ($mode -eq 'modify' -and -not [string]::IsNullOrWhiteSpace($targetInstPath)) {
+    foreach ($sf in @(Get-ChildItem -Path (Join-Path $packagesRoot '_Instances\*\state.json') -ErrorAction SilentlyContinue)) {
+        try {
+            $st = Read-JsonFast $sf.FullName
+            $ip = [string](Get-JsonProp $st 'installationPath')
+            if ([string]::Equals($ip.TrimEnd('\'), $targetInstPath.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+                $instStateDir = $sf.DirectoryName
+                break
+            }
+        } catch { }
+    }
+}
+$applicability = Get-PackageApplicabilityContext -StateDirectory $instStateDir
+
 # Load catalog to compute minimal non-optional closure plan and incremental download estimate.
 $catalogMap = $null
 $baselineIds = New-OrdinalSet
@@ -181,45 +199,33 @@ if (Test-Path -LiteralPath (Join-Path $packagesRoot '_Channels') -PathType Conta
         $catFile = Join-Path $cd.FullName 'catalog.json'
         if (Test-Path -LiteralPath $catFile -PathType Leaf) {
             try {
-                $catalogMap = Initialize-CatalogMap (Read-JsonFast $catFile)
+                $catalogMap = Initialize-CatalogMap (Read-JsonFast $catFile) -Applicability $applicability
                 break
             } catch { }
         }
     }
 }
 
-if ($null -eq $catalogMap -and $mode -eq 'modify' -and -not [string]::IsNullOrWhiteSpace($targetInstPath)) {
+if ($null -eq $catalogMap -and $mode -eq 'modify' -and -not [string]::IsNullOrWhiteSpace($instStateDir)) {
     # Fallback to instance-local catalog if channel catalog not cached.
-    foreach ($sf in @(Get-ChildItem -Path (Join-Path $packagesRoot '_Instances\*\state.json') -ErrorAction SilentlyContinue)) {
+    $instCat = Join-Path $instStateDir 'catalog.json'
+    if (Test-Path -LiteralPath $instCat -PathType Leaf) {
         try {
-            $st = Read-JsonFast $sf.FullName
-            if ([string](Get-JsonProp $st 'installationPath') -eq $targetInstPath) {
-                $instCat = Join-Path $sf.DirectoryName 'catalog.json'
-                if (Test-Path -LiteralPath $instCat -PathType Leaf) {
-                    $catalogMap = Initialize-CatalogMap (Read-JsonFast $instCat)
-                }
-                break
-            }
+            $catalogMap = Initialize-CatalogMap (Read-JsonFast $instCat) -Applicability $applicability
         } catch { }
     }
 }
 
 $plan = $null
 if ($mode -eq 'modify') {
-    if (-not [string]::IsNullOrWhiteSpace($targetInstPath)) {
-        foreach ($sf in @(Get-ChildItem -Path (Join-Path $packagesRoot '_Instances\*\state.json') -ErrorAction SilentlyContinue)) {
+    if (-not [string]::IsNullOrWhiteSpace($instStateDir)) {
+        $spFile = Join-Path $instStateDir 'state.packages.json'
+        if (Test-Path -LiteralPath $spFile -PathType Leaf) {
             try {
-                $st = Read-JsonFast $sf.FullName
-                if ([string](Get-JsonProp $st 'installationPath') -eq $targetInstPath) {
-                    $spFile = Join-Path $sf.DirectoryName 'state.packages.json'
-                    if (Test-Path -LiteralPath $spFile -PathType Leaf) {
-                        $sp = Read-JsonFast $spFile
-                        foreach ($p in @(Get-JsonProp $sp 'packages')) {
-                            $pkgId = [string](Get-JsonProp $p 'id')
-                            if ($pkgId) { [void]$baselineIds.Add($pkgId) }
-                        }
-                    }
-                    break
+                $sp = Read-JsonFast $spFile
+                foreach ($p in @(Get-JsonProp $sp 'packages')) {
+                    $pkgId = [string](Get-JsonProp $p 'id')
+                    if ($pkgId) { [void]$baselineIds.Add($pkgId) }
                 }
             } catch { }
         }

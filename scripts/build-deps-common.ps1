@@ -33,60 +33,163 @@ function New-OrdinalSet {
     return , (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase))
 }
 
+function Get-PackageApplicabilityContext {
+    param(
+        [string]$StateDirectory = '',
+        [string]$ProductArch = '',
+        [string[]]$Languages = @()
+    )
+
+    $rawOsArch = [string]$env:PROCESSOR_ARCHITECTURE
+    if ([string]::IsNullOrWhiteSpace($rawOsArch)) { $rawOsArch = 'AMD64' }
+    if ($rawOsArch.ToUpperInvariant() -eq 'ARM64') { $hostArch = 'arm64' }
+    elseif ($rawOsArch.ToUpperInvariant() -eq 'X86') { $hostArch = 'x86' }
+    else { $hostArch = 'x64' }
+
+    $compatMachine = New-OrdinalSet
+    if ($hostArch -eq 'arm64') {
+        [void]$compatMachine.Add('arm64')
+        [void]$compatMachine.Add('x64')
+        [void]$compatMachine.Add('x86')
+    } elseif ($hostArch -eq 'x64') {
+        [void]$compatMachine.Add('x64')
+        [void]$compatMachine.Add('x86')
+    } else {
+        [void]$compatMachine.Add('x86')
+    }
+
+    $resolvedProductArch = $ProductArch
+    $langSet = New-OrdinalSet
+    foreach ($l in $Languages) {
+        if (-not [string]::IsNullOrWhiteSpace($l) -and $l -ne 'neutral') { [void]$langSet.Add($l) }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($StateDirectory)) {
+        if ([string]::IsNullOrWhiteSpace($resolvedProductArch)) {
+            $stateJsonPath = Join-Path $StateDirectory 'state.json'
+            if (Test-Path -LiteralPath $stateJsonPath -PathType Leaf) {
+                try {
+                    $st = Read-JsonFast $stateJsonPath
+                    $pa = [string](Get-JsonProp (Get-JsonProp $st 'product') 'productArch')
+                    if (-not [string]::IsNullOrWhiteSpace($pa)) { $resolvedProductArch = $pa }
+                } catch { }
+            }
+        }
+        $spJsonPath = Join-Path $StateDirectory 'state.packages.json'
+        if (Test-Path -LiteralPath $spJsonPath -PathType Leaf) {
+            try {
+                $sp = Read-JsonFast $spJsonPath
+                foreach ($p in @(Get-JsonProp $sp 'packages')) {
+                    $l = [string](Get-JsonProp $p 'language')
+                    if (-not [string]::IsNullOrWhiteSpace($l) -and $l -ne 'neutral') { [void]$langSet.Add($l) }
+                }
+            } catch { }
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($resolvedProductArch)) { $resolvedProductArch = $hostArch }
+    if ($langSet.Count -eq 0) {
+        [void]$langSet.Add('en-US')
+        $uiCulture = [System.Globalization.CultureInfo]::CurrentUICulture.Name
+        if (-not [string]::IsNullOrWhiteSpace($uiCulture) -and $uiCulture -ne 'neutral') { [void]$langSet.Add($uiCulture) }
+    }
+
+    return [pscustomobject]@{
+        ProductArch = $resolvedProductArch
+        CompatibleMachineArchs = $compatMachine
+        Languages = $langSet
+    }
+}
+
 function Initialize-CatalogMap {
-    param($CatalogData)
+    param($CatalogData, $Applicability = $null)
     $pkgMap = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::OrdinalIgnoreCase)
     $depsMap = New-Object 'System.Collections.Generic.Dictionary[string,string[]]' ([System.StringComparer]::OrdinalIgnoreCase)
     $titleMap = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $sizeMap = New-Object 'System.Collections.Generic.Dictionary[string,int64]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    if ($null -eq $Applicability) { $Applicability = Get-PackageApplicabilityContext }
 
     $packages = Get-JsonProp $CatalogData 'packages'
     if ($null -eq $packages) {
         return @{ Pkgs = $pkgMap; Deps = $depsMap; Titles = $titleMap; Sizes = $sizeMap }
     }
 
+    # In catalog.json, multiple entries can share one package ID (different productArch / machineArch / language
+    # variants, e.g. MinShell.Targeted x86/x64/arm64, MinShell.Resources.x64 in 14 languages). VS Installer picks
+    # only the variants applicable to the instance's productArch, host-compatible machineArch and installed
+    # languages. Group by ID and select applicable entries before building dependency/size maps; IDs with no
+    # applicable variant are omitted from DepsMap so Get-PackageClosure never traverses into them.
+    $byId = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($pkg in $packages) {
         $id = [string](Get-JsonProp $pkg 'id')
         if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        if (-not $byId.ContainsKey($id)) {
+            $byId[$id] = New-Object 'System.Collections.Generic.List[object]'
+        }
+        $byId[$id].Add($pkg)
+    }
 
-        # When multiple versions share an ID, keep the numerically newest entry.
-        $versionStr = [string](Get-JsonProp $pkg 'version')
-        $replace = $true
-        if ($pkgMap.ContainsKey($id)) {
-            $existingVer = [string](Get-JsonProp $pkgMap[$id] 'version')
+    foreach ($id in $byId.Keys) {
+        $archOk = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($pkg in $byId[$id]) {
+            $pa = [string](Get-JsonProp $pkg 'productArch')
+            if (-not [string]::IsNullOrWhiteSpace($pa) -and $pa -ne 'neutral' -and $pa -ne $Applicability.ProductArch) { continue }
+            $ma = [string](Get-JsonProp $pkg 'machineArch')
+            if (-not [string]::IsNullOrWhiteSpace($ma) -and -not $Applicability.CompatibleMachineArchs.Contains($ma)) { continue }
+            $archOk.Add($pkg)
+        }
+        if ($archOk.Count -eq 0) { continue }
+
+        $lmatch = New-Object 'System.Collections.Generic.List[object]'
+        $lneut = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($pkg in $archOk) {
+            $lang = [string](Get-JsonProp $pkg 'language')
+            if ([string]::IsNullOrWhiteSpace($lang) -or $lang -eq 'neutral') { $lneut.Add($pkg) }
+            elseif ($Applicability.Languages.Contains($lang)) { $lmatch.Add($pkg) }
+        }
+        $candidates = $null
+        if ($lmatch.Count -gt 0) { $candidates = $lmatch }
+        elseif ($lneut.Count -gt 0) { $candidates = $lneut }
+        else { continue }
+
+        # Among applicable candidates keep the numerically newest version.
+        $bestVerStr = ''
+        foreach ($pkg in $candidates) {
+            $versionStr = [string](Get-JsonProp $pkg 'version')
+            if ([string]::IsNullOrWhiteSpace($bestVerStr)) { $bestVerStr = $versionStr; continue }
             try {
                 $vNew = [System.Version]::Parse(($versionStr -replace '[^0-9.].*$', ''))
-                $vOld = [System.Version]::Parse(($existingVer -replace '[^0-9.].*$', ''))
-                $replace = ($vNew -gt $vOld)
+                $vOld = [System.Version]::Parse(($bestVerStr -replace '[^0-9.].*$', ''))
+                if ($vNew -gt $vOld) { $bestVerStr = $versionStr }
             } catch {
-                $replace = ($versionStr -gt $existingVer)
+                if ($versionStr -gt $bestVerStr) { $bestVerStr = $versionStr }
             }
         }
-        if (-not $replace) { continue }
+        $top = @($candidates | Where-Object { [string](Get-JsonProp $_ 'version') -eq $bestVerStr })
 
-        $pkgMap[$id] = $pkg
-
-        $depList = New-Object 'System.Collections.Generic.List[string]'
-        $deps = Get-JsonProp $pkg 'dependencies'
-        if ($null -ne $deps) {
-            if ($deps -is [System.Collections.IDictionary]) {
+        # Union non-Optional / non-Recommended dependencies across the selected variants of this ID.
+        $depSet = New-OrdinalSet
+        foreach ($pkg in $top) {
+            $deps = Get-JsonProp $pkg 'dependencies'
+            if ($null -ne $deps -and $deps -is [System.Collections.IDictionary]) {
                 foreach ($key in @($deps.Keys)) {
                     $val = $deps[$key]
                     $dtype = ''
-                    if ($val -is [string]) {
-                        $dtype = $val
-                    } elseif ($null -ne $val) {
-                        $dtype = [string](Get-JsonProp $val 'type')
-                    }
+                    # String values in catalog.json are version ranges (e.g. "[18.0,19.0)") or ""; type lives on objects.
+                    if ($null -ne $val -and -not ($val -is [string])) { $dtype = [string](Get-JsonProp $val 'type') }
                     if ($dtype -eq 'Optional' -or $dtype -eq 'Recommended') { continue }
-                    $depList.Add([string]$key)
+                    [void]$depSet.Add([string]$key)
                 }
             }
         }
+        $depList = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($d in $depSet) { $depList.Add($d) }
         $depsMap[$id] = $depList.ToArray()
+        $pkgMap[$id] = $top[0]
 
         $title = ''
-        $lrs = Get-JsonProp $pkg 'localizedResources'
+        $lrs = Get-JsonProp $top[0] 'localizedResources'
         if ($null -ne $lrs) {
             foreach ($lr in $lrs) {
                 $lang = [string](Get-JsonProp $lr 'language')
@@ -103,12 +206,14 @@ function Initialize-CatalogMap {
         $titleMap[$id] = $title
 
         [int64]$totalSize = 0
-        $payloads = Get-JsonProp $pkg 'payloads'
-        if ($null -ne $payloads) {
-            foreach ($pay in $payloads) {
-                $sz = Get-JsonProp $pay 'size'
-                if ($null -ne $sz) {
-                    try { $totalSize += [int64]$sz } catch { }
+        foreach ($pkg in $top) {
+            $payloads = Get-JsonProp $pkg 'payloads'
+            if ($null -ne $payloads) {
+                foreach ($pay in $payloads) {
+                    $sz = Get-JsonProp $pay 'size'
+                    if ($null -ne $sz) {
+                        try { $totalSize += [int64]$sz } catch { }
+                    }
                 }
             }
         }

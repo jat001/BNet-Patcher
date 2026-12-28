@@ -31,7 +31,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1 -DryRun
 pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
 ```
 
-该脚本按文件满足情况判断，只安装缺失部分：缺官方 XAML targets 时自动补 `ComponentGroup.MSIX.Packaging`（catalog 类型是 `Component` 而非 `Workload`，最小闭包增量约 61 个包、下载约 347 MiB，不拉入 C# Roslyn / .NET 4.8 SDK / ClickOnce）；没有 VS 实例时按微软官方默认路径安装 Build Tools，有实例时只补现有实例。
+该脚本按文件满足情况判断，只安装缺失部分：缺官方 XAML targets 时自动补 `ComponentGroup.MSIX.Packaging`（catalog 类型是 `Component` 而非 `Workload`；闭包计算与微软安装器一致地按实例架构和已装语言过滤变体，在本机基础环境下实测增量为 59 个包 ID（53 个下载包、6 个零体积组记录）、下载 348.67 MiB，已与安装器自身日志逐项核对一致，不拉入 C# Roslyn / .NET 4.8 SDK / ClickOnce）；没有 VS 实例时按微软官方默认路径安装 Build Tools，有实例时只补现有实例。
 
 **手动安装备选**：也可手动用微软官方 `setup.exe` 的 `--add` 接口安装（**先关闭已打开的 VS Installer 窗口**），或执行 `powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1`：
 
