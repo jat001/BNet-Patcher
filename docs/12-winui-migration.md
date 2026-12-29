@@ -200,28 +200,28 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 4. 实测体积与依赖
 
-### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，沿用 2026-12-29 加入战网账号切换后实测体积）
+### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，含 2026-12-30 昵称预填修复后实测体积）
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,362,432 |
+| `BNet-Patcher.exe` | 1,369,088 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
 | `MainWindow.xbf` | 10,582 |
 | `BNet-Patcher.pri` | 12,152 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **1,937,049（约 1.847 MiB / 1,891.65 KiB）** |
+| **合计（7 个文件，2 个目录）** | **1,943,705（约 1.854 MiB / 1,898.15 KiB）** |
 
 其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest`、内嵌品牌图标 `app.ico`、账号切换与 BattleTag 只读读取模块后实测）：
 
-- 核心 EXE + x86 插件 = `1,510,912` 字节（约 1.441 MiB）。
+- 核心 EXE + x86 插件 = `1,517,568` 字节（约 1.447 MiB）。
 - PRI + XBF 合计 `23,426` 字节（约 22.88 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录；BattleTag 读取使用 Windows 10+ 系统自带 `winsqlite3.dll` 运行时动态加载，不捆绑 SQLite 库或 DLL。
-- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.86%**。
+- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.87%**。
 - 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与索引（同样属于运行时生成数据）。**注意：`build/app/` 是由构建系统拥有的暂存目录，`StageWinUiApp.cmake` 每次暂存都会整体重建它**；需要长期运行或保存账号快照时请把 `build/app/` 复制到其他目录使用。仓库内测试脚本一律复制 `build/app/` 到 `build/test-output/` 下运行（含 `test-cli.ps1`，因 `--scan` 也会在 EXE 目录生成默认 `settings.json`），不直接执行 `build/app/` 内的 EXE。
 
-研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.847 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB，仅作历史记录。）
+研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.854 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；昵称预填修复前为 1,937,049 字节 / 约 1.847 MiB，仅作历史记录。）
 
 ### 4.2 二进制依赖（`dumpbin` 实测）
 
@@ -328,7 +328,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
   - 异步 `PostMessage` 模拟托盘左键单击能打开窗口；`WM_CLOSE` 只隐藏不退出；第二实例退出码为 `0` 且重新聚焦窗口；`PostMessage` 的菜单 `ID_OPEN (1001)` 和 `ID_TRAY_EXIT (1007)` 均能执行；
   - 实际 `SetWindowPos` 缩放到 `960x680` 和 `1360x900` 均精确生效；UIA 在两个尺寸下均读到 6 个列标题和 6 个产品行（含 `ProductRow_wow`、`ProductRow_wow_classic_titan` 等 AutomationId），6 个表头宽度均大于 0 且不超出窗口右边界；`Header_Status` 和 `Header_Error` 的相对 X 坐标随窗口变宽而显著右移（按比例列宽）；
   - 请求缩到 `300x200` 时被最小尺寸限制拦截；
-  - UIA 确认按钮集合恰好为当前固定的 6 个业务按钮（账号切换加入前记录为 4 个控制器按钮）、无包含“语言”字样的按钮，底部暂停提示与 `AccountFeedbackText` 可见；2026-12-29 账号切换后已在 `pwsh` 与 `powershell.exe` 5.1 下按 DPI 换算临时副本（`-RequireLocalBaseline`）复测通过，并额外通过主列表无已保存账号时切换按钮禁用、主行与弹窗内完整邮箱（不含 `***`）且弹窗预填了含 `#` 的推断 BattleTag、弹窗“取消”后不创建 `state/accounts` 的非破坏性 UIA 检查（详见 `13-account-switching.md` 第 6 节）；
+  - UIA 确认按钮集合恰好为当前固定的 6 个业务按钮（账号切换加入前记录为 4 个控制器按钮）、无包含“语言”字样的按钮，底部暂停提示与 `AccountFeedbackText` 可见；2026-12-29 账号切换后已在 `pwsh` 与 `powershell.exe` 5.1 下按 DPI 换算临时副本（`-RequireLocalBaseline`）复测通过，并额外通过主列表无已保存账号时切换按钮禁用、主行与弹窗内完整邮箱（不含 `***`）、弹窗打开后固定等待 1.5 秒再读输入框确认 BattleTag 已立即预填（2026-12-30 修复 `ShowAsync` 前赋值被可编辑 `ComboBox` 模板加载清空的问题）、弹窗“取消”后不改动 `state/accounts` 的非破坏性 UIA 检查（详见 `13-account-switching.md` 第 6 节）；
   - 菜单退出在 10 秒内完成、退出码为 `0`，消息窗口销毁、无残留进程；
   - `Run` 注册表值测试前后完全不变，控制器未尝试任何 Agent 附加。
 

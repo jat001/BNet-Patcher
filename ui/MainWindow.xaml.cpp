@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <sstream>
 
 namespace winrt::BNetPatcher::implementation
@@ -958,7 +959,7 @@ namespace winrt::BNetPatcher::implementation
         }
 
         TextBlock tagLabel;
-        tagLabel.Text(L"BattleTag（已预填推断值，请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：");
+        tagLabel.Text(L"BattleTag（请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：");
         tagLabel.FontSize(12);
         tagLabel.TextWrapping(TextWrapping::Wrap);
 
@@ -982,8 +983,21 @@ namespace winrt::BNetPatcher::implementation
             ? Color{ 200, 255, 255, 255 } : Color{ 158, 0, 0, 0 }));
         AutomationProperties::SetAutomationId(tagHint, L"AccountCaptureTagHint");
 
-        auto updateTagHint = [tagHint, tagPicker, accState](const std::wstring& overrideRegion) mutable {
-            const std::string tag = trimText(bnp::narrow(tagPicker.Text()));
+        struct CaptureDialogGuard
+        {
+            bool suppressAccountChange = false;
+            bool updatingTag = false;
+        };
+        auto guard = std::make_shared<CaptureDialogGuard>();
+
+        auto itemTextOf = [](const winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem& item) -> std::wstring {
+            if (!item || !item.Content()) return {};
+            const auto text = item.Content().try_as<winrt::hstring>();
+            return text ? std::wstring(*text) : std::wstring{};
+        };
+
+        auto updateTagHint = [tagHint, accState](const std::wstring& overrideRegion, const std::wstring& tagText) mutable {
+            const std::string tag = trimText(bnp::narrow(winrt::hstring(tagText)));
             if (!overrideRegion.empty())
             {
                 tagHint.Text(L"推断参考区域：" + overrideRegion + L"（昵称请以战网左上角显示为准）");
@@ -1017,6 +1031,33 @@ namespace winrt::BNetPatcher::implementation
             tagHint.Text(text);
         };
 
+        // Editable ComboBox syncs TextBox.Text from SelectedItem when its template loads, so assigning
+        // only Text before ShowAsync gets wiped on open. Set SelectedItem + Text together after Opened.
+        auto applyTagValue = [guard, itemTextOf](winrt::Microsoft::UI::Xaml::Controls::ComboBox const& picker,
+                                                 const std::wstring& value) mutable {
+            winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem matched{ nullptr };
+            if (!value.empty())
+            {
+                for (uint32_t i = 0; i < picker.Items().Size(); ++i)
+                {
+                    const auto item = picker.Items().GetAt(i).try_as<winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem>();
+                    if (item && itemTextOf(item) == value)
+                    {
+                        matched = item;
+                        break;
+                    }
+                }
+            }
+            guard->updatingTag = true;
+            try
+            {
+                picker.SelectedItem(matched);
+                picker.Text(winrt::hstring(value));
+            }
+            catch (...) {}
+            guard->updatingTag = false;
+        };
+
         TextBox aliasBox;
         aliasBox.Header(winrt::box_value(L"备注（可选）"));
         aliasBox.PlaceholderText(L"如：主号、小号（仅保存在本机）");
@@ -1032,30 +1073,57 @@ namespace winrt::BNetPatcher::implementation
             return {};
         };
 
-        accountPicker.SelectionChanged([this, accountPicker, tagPicker, aliasBox, updateTagHint, findAliasForLogin](auto&&, auto&&) mutable {
-            const std::string login = bnp::narrow(accountPicker.Text());
-            if (bnp::canonicalAccountLogin(login).empty()) return;
-            const auto suggestion = session_->suggestBattleTag(login);
-            tagPicker.Text(bnp::widen(suggestion.battleTag));
-            updateTagHint(bnp::widen(suggestion.region));
+        auto applyLoginPrefill = [this, tagPicker, aliasBox, applyTagValue, updateTagHint, findAliasForLogin](const std::string& login) mutable {
+            const auto suggestion = session_ ? session_->suggestBattleTag(login) : bnp::BattleTagSuggestion{};
+            const std::wstring tagText = bnp::widen(suggestion.battleTag);
+            applyTagValue(tagPicker, tagText);
+            updateTagHint(bnp::widen(suggestion.region), tagText);
             aliasBox.Text(findAliasForLogin(login));
+        };
+
+        accountPicker.SelectionChanged([accountPicker, guard, applyLoginPrefill](auto&&, auto&&) mutable {
+            if (guard->suppressAccountChange) return;
+            const std::string login = trimText(bnp::narrow(accountPicker.Text()));
+            if (bnp::canonicalAccountLogin(login).empty()) return;
+            applyLoginPrefill(login);
+        });
+
+        tagPicker.SelectionChanged([tagPicker, updateTagHint, itemTextOf, guard](auto&&, auto&&) mutable {
+            if (guard->updatingTag) return;
+            std::wstring text;
+            const auto selectedItem = tagPicker.SelectedItem();
+            const auto selected = selectedItem
+                ? selectedItem.try_as<winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem>()
+                : winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem{ nullptr };
+            if (selected) text = itemTextOf(selected);
+            if (text.empty()) text = std::wstring(tagPicker.Text());
+            if (selected && !text.empty())
+            {
+                guard->updatingTag = true;
+                try { tagPicker.Text(winrt::hstring(text)); } catch (...) {}
+                guard->updatingTag = false;
+            }
+            updateTagHint(L"", text);
         });
 
         // Initial prefill: main selected saved account if any, otherwise Battle.net current primary login.
+        // Applied in Opened once the editable ComboBox template and TextBox exist in the visual tree.
         std::string initialLogin = accState.primaryLogin;
         const auto mainSelectedId = selectedAccountId();
         for (const auto& item : savedAccounts)
         {
             if (item.id == mainSelectedId) initialLogin = item.login;
         }
-        accountPicker.Text(bnp::widen(initialLogin));
-        const auto initialSuggestion = session_->suggestBattleTag(initialLogin);
-        tagPicker.Text(bnp::widen(initialSuggestion.battleTag));
-        updateTagHint(bnp::widen(initialSuggestion.region));
-        aliasBox.Text(findAliasForLogin(initialLogin));
 
-        tagPicker.SelectionChanged([tagPicker, updateTagHint](auto&&, auto&&) mutable {
-            updateTagHint(L"");
+        dialog.Opened([accountPicker, initialLogin, applyLoginPrefill, guard](auto&&, auto&&) mutable {
+            guard->suppressAccountChange = true;
+            try
+            {
+                accountPicker.Text(winrt::hstring(bnp::widen(initialLogin)));
+                applyLoginPrefill(initialLogin);
+            }
+            catch (...) {}
+            guard->suppressAccountChange = false;
         });
 
         content.Children().Append(info);

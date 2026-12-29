@@ -65,7 +65,8 @@
 
 - 不后台静默猜测凭据归属。窗口“保存当前账号”弹出 `ContentDialog`：
   - **归属邮箱框**（可编辑 `ComboBox`，`AccountCaptureDialogCombo`）：下拉列出 `Client.SavedAccountNames`（战网已记住的完整邮箱）以及已保存档案中不在该列表的完整邮箱；也可直接键入完整邮箱。初始值默认主下拉选中的已保存账号邮箱，否则 `SavedAccountNames[0]`。
-  - **BattleTag 框**（可编辑 `ComboBox`，`AccountCaptureTagCombo`）：下拉列出本机 `login_cache` 中的全部 BattleTag 候选，也可手动输入。初始预填 `suggestBattleTagForLogin`：该邮箱已有保存昵称则优先用已有昵称；否则若有唯一活跃账号推断则预填推断的 BattleTag 与区域提示（`AccountCaptureTagHint`）；两者都没有则留空。切换邮箱下拉项时自动重新预填对应建议值。
+  - **BattleTag 框**（可编辑 `ComboBox`，`AccountCaptureTagCombo`）：标签为“BattleTag（请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：”，下拉列出本机 `login_cache` 中的全部 BattleTag 候选，也可手动输入。预填值来自 `suggestBattleTagForLogin`：该邮箱已有保存昵称则优先用已有昵称；否则若有唯一活跃账号推断则预填推断的 BattleTag 与区域提示（`AccountCaptureTagHint`）；两者都没有则留空。切换邮箱下拉项时自动重新预填对应建议值。
+  - **预填写入时机（2026-12-30 修复）**：WinUI 3 可编辑 `ComboBox` 在模板加载/进入可视树时会用 `SelectedItem`（默认 `nullptr`）同步内部 `TextBox.Text`，因此在 `dialog.ShowAsync()` 之前单独给 `.Text` 赋的预填值会在弹窗打开时被清成空白，只有手动下拉选一项才出现。现改为在 `ContentDialog.Opened`（控件已完成加载）中执行初始预填，并由 `applyTagValue` 同时设置匹配的 `SelectedItem`（若在候选列表中）和 `.Text`；邮箱 `SelectionChanged` 同样走统一的 `applyLoginPrefill`（用 `CaptureDialogGuard` 抑制程序化赋值期间的重入与提示覆盖）。这样弹窗一打开输入框内就已填好 BattleTag，且下拉选择某项后能正确同步 `accountLo`。
   - **备注框**（`TextBox`）：预填该邮箱已有备注，可修改（UTF-8 清洗、去控制字符、最多 48 个 UTF-16 单元）。
   - 点“保存凭据”后调用 `captureAccountByLogin`（`explicitBattleTag=true`）：
     - `accountLo` 绑定规则：若用户点选了下拉项且文本未改动则使用该选项的 `accountLo`（核心仍会校验该 `accountLo` 对应记录与最终 `battleTag` 一致才绑定，不一致自动解绑）；否则传 `0` 让核心在 `login_cache` 中按最终 `battleTag` 精确查找——**恰好 1 条匹配**才自动绑定 `accountLo`（便于以后昵称变化自动刷新）；多条同名或找不到则保持 `accountLo=0`，只把用户填写的文字作为普通标签保存，绝不张冠李戴。
@@ -131,9 +132,10 @@
 3. **真实 WinUI UIA 冒烟（双宿主）**：采用 `12-winui-migration.md` §6.3 的本机 175% DPI 临时副本尺寸换算方法，在 `pwsh` 7 与 `powershell.exe` 5.1 下均完整通过：
    - 原有断言全部通过（6 产品行、6 个 `Header_*`、6 个固定按钮集合、响应式列宽、单实例、最小尺寸夹紧、干净退出）。
    - 针对本次反馈的真实环境 UIA 断言（在临时副本中运行，完整邮箱仅在内存比对）：未保存时主切换按钮禁用且主列表为空；`AccountPrimaryText` 含完整当前邮箱（无 `***`）且 `PrimaryTagInferred=True`（本机真实用 `winsqlite3` 读到 `Jat#…` 推断昵称）；`AccountCaptureButton` 能打开含 `AccountCaptureDialogCombo`、`AccountCaptureTagCombo`、`AccountCaptureTagHint` 的弹窗，邮箱框 `ValuePattern` 文本等于完整当前邮箱（无 `***`），昵称框预填含 `#` 的 BattleTag（`DialogTagPrefilled=True`）；点击“取消”后弹窗关闭，且 `state\accounts` 目录未被创建。
-   - 过程中通过 UIA 实测发现并修复了两个真实问题：一是 Controller 循环只刷 `.accounts` 向量漏刷 `primaryLogin` 等新字段导致首启显示“未检测到”；二是弹窗局部控件重复 `Append` 抛 `0x800F1000 Element is already the child of another element`。均已修复并复测通过。
-   - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；干净便携产物 `build/app/BNet-Patcher.exe` 已更新为最新构建（2026-12-30 起统一只输出到 `build/app/`，不再复制到 `build/` 根目录，也不再使用 `build/native/`）。
-4. **体积**：最新干净发布目录 `build/app/` 实测 **1,937,049 字节（约 1.847 MiB，7 个文件）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
+   - **2026-12-30 预填时机回归（复现并修复“打开弹窗 BattleTag 框空白、选下拉项才填入”）**：用户实机发现打开弹窗时 `tagHint` 已显示“推断参考区域：CN”但 BattleTag 输入框为空。根因即 `.Text` 在 `ShowAsync` 前赋值、被可编辑 `ComboBox` 模板加载清空（此前 UIA 轮询在 150ms 内提前读到尚未被清空的瞬态文本，掩盖了时序竞争）。修复后专门 UIA 测试在 `pwsh` 7 与 `powershell.exe` 5.1 双宿主通过：分别在**干净状态（0 已保存账号）**与**含用户已保存快照的隔离副本**中打开弹窗，**不做任何点击并固定等待 1.5 秒让模板与延迟同步全部稳定后**再读内层 `Edit` 的 `ValuePattern.Value`，两次打开均立即读到 `Jat#5740`；BattleTag 下拉选择 `Jat#51366` 后输入框精确变为该项；切换归属邮箱下拉项后 BattleTag 输入框仍保持非空预填；全程点“取消”关闭后 `state\accounts` 文件 SHA-256 与测试前完全一致，干净环境未创建快照目录。
+   - 过程中通过 UIA 实测发现并修复了三个真实问题：一是 Controller 循环只刷 `.accounts` 向量漏刷 `primaryLogin` 等新字段导致首启显示“未检测到”；二是弹窗局部控件重复 `Append` 抛 `0x800F1000 Element is already the child of another element`；三是 `ShowAsync` 前给可编辑 `ComboBox.Text` 赋值被模板加载清空导致预填框空白。均已修复并复测通过。
+   - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；干净便携产物 `build/app/BNet-Patcher.exe` 已更新为最新构建（2026-12-30 起统一只输出到 `build/app/`，不再复制到 `build/` 根目录，也不再使用 `build/native/`）。若用户直接在 `build/app/` 运行并保存过账号快照，重新执行完整构建（`StageWinUiApp.cmake` 会整体重建 `build/app/`）前应先备份 `build/app/` 下的 `state/`、`backups/`、`logs/`、`settings.json` 并在构建后恢复。
+4. **体积**：最新干净发布目录 7 文件集合实测 **1,943,705 字节（约 1.854 MiB，7 个文件，`BNet-Patcher.exe` 1,369,088 字节）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
 
 ### 环境观察与未验收项（明确边界）
 
