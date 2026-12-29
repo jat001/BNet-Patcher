@@ -58,9 +58,10 @@ add_library(bnp_core
     src/settings.cpp
     src/logger.cpp
     src/native_injector.cpp
+    src/accounts.cpp
 )
 target_include_directories(bnp_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(bnp_core PUBLIC nlohmann_json::nlohmann_json bcrypt)
+target_link_libraries(bnp_core PUBLIC nlohmann_json::nlohmann_json bcrypt crypt32 advapi32 shell32)
 target_compile_definitions(bnp_core PUBLIC
     NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE
 )
@@ -258,6 +259,8 @@ if(BNP_BUILD_APP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/agent.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/process.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/startup.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/accounts.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/accounts.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/app_host.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_session.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_session.hpp"
@@ -279,6 +282,11 @@ if(BUILD_TESTING)
     target_link_libraries(bnp_tests PRIVATE bnp_core)
     target_compile_options(bnp_tests PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
     add_test(NAME bnp_unit_tests COMMAND bnp_tests "${CMAKE_CURRENT_SOURCE_DIR}/signatures")
+
+    add_executable(bnp_account_tests tests/account_tests.cpp)
+    target_link_libraries(bnp_account_tests PRIVATE bnp_core)
+    target_compile_options(bnp_account_tests PRIVATE /W4 /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+    add_test(NAME bnp_account_tests COMMAND bnp_account_tests)
 
     add_executable(bnp_native_injection_tests tests/native_injection_tests.cpp)
     target_link_libraries(bnp_native_injection_tests PRIVATE bnp_core)

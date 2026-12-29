@@ -99,7 +99,7 @@
       <OptimizeReferences Condition="'$(Configuration)'=='Release'">true</OptimizeReferences>
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
-      <AdditionalDependencies>$(BnpCoreLibPath);bcrypt.lib;comctl32.lib;shell32.lib;ole32.lib;oleaut32.lib;wbemuuid.lib;comsuppw.lib;user32.lib;gdi32.lib;advapi32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(BnpCoreLibPath);bcrypt.lib;crypt32.lib;comctl32.lib;shell32.lib;ole32.lib;oleaut32.lib;wbemuuid.lib;comsuppw.lib;user32.lib;gdi32.lib;advapi32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
