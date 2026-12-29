@@ -27,8 +27,8 @@ x86 agent-hook-x86.dll
 
 | 文件 | 实测大小 |
 |---|---:|
-| `build/native/BNet-Patcher.exe` | 765,440 字节（747.5 KiB） |
-| `build/native/agent-hook-x86.dll` | 148,480 字节（145.0 KiB） |
+| `BNet-Patcher.exe`（当时 Win32 开发版，非当前 WinUI EXE 路径） | 765,440 字节（747.5 KiB） |
+| `agent-hook-x86.dll`（当时位于同一开发版目录；现随便携包输出到 `build/app/`） | 148,480 字节（145.0 KiB） |
 | 合计 | **913,920 字节，约 0.87 MiB** |
 
 对比：提交 `2ece858` 的 Frida 版本为 104,155,648 字节，约 99.33 MiB。
@@ -159,14 +159,14 @@ Agent 9922 存在两种存储形态：
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release
-& .\build\native\bnp_tests.exe .\signatures 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
+& .\build\bin\bnp_tests.exe .\signatures 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
 & .\scripts\test-cli.ps1 `
   -AgentPath 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe' `
   -RequireLocalBaseline
 & .\scripts\smoke-tray.ps1 -RequireLocalBaseline
 ```
 
-`build/` 根目录中的 Visual Studio 缓存属于另一套构建，不删除。当前 Ninja 主构建和 Win32 子构建统一使用 `build/native/`。
+构建目录已统一（2026-12-30）：`build/` 固定为唯一 Ninja 主构建目录（旧 Visual Studio 生成器缓存与 Frida 残留已清理），不再使用 `build/native/`。便携可运行目录固定为 `build/app/`，测试可执行文件在 `build/bin/`，静态库在 `build/lib/`，Win32 子构建在 `build/payload-build/`，测试隔离输出在 `build/test-output/`。
 
 受控 Agent 测试：
 

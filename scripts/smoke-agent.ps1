@@ -13,7 +13,7 @@ $blocked = @(Get-Process Battle.net,Agent,Wow,WowClassic -ErrorAction SilentlyCo
 if ($blocked.Count) { throw 'Battle.net, Agent, or WoW is already running; isolated Agent smoke is refused.' }
 if (-not (Test-Path $AgentPath)) { throw "Agent sample not found: $AgentPath" }
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build\native'
+$build = Join-Path $root 'build'
 if ($EarlyAttach) { $smokeName = 'agent-smoke-native-early' } else { $smokeName = 'agent-smoke-native-late' }
 $smoke = Join-Path $build "test-output\$smokeName"
 Remove-Item $smoke -Recurse -Force -ErrorAction SilentlyContinue
@@ -201,7 +201,6 @@ try {
         Note = 'Agent may save its own metadata; no official database is restored by this test.'
     } | ConvertTo-Json
     [System.IO.File]::WriteAllText((Join-Path $smoke 'product-db-hashes.json'), $hashJson, [System.Text.UTF8Encoding]::new($false))
-    Remove-Item (Join-Path $build 'agent-smoke-agent.pid') -Force -ErrorAction SilentlyContinue
     Remove-Item $exe -Force -ErrorAction SilentlyContinue
 }
 exit 0

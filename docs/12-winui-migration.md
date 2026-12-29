@@ -186,8 +186,9 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 - **缺依赖只提醒不安装**：若没有任何实例全部满足，`build.ps1` 打印候选实例逐项 `[已具备]/[缺少]` 明细与原因，明确提醒先运行 `scripts/install-build-deps.ps1`（给出默认 `pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1` 与 5.1 `powershell.exe` 两条命令及 `-DryRun` / `-Yes` 用法），随后 `throw` 终止（直接 `pwsh -File` / `powershell.exe -File` 退出码为 `1`；交互式 `&` 调用抛出可捕获异常而**不会用 `exit` 关闭用户终端**）。**不自动调用安装器、不修改 VS、不下载、不回退自写 targets**。
 - `CMakeLists.txt` 也保留配置阶段的官方 targets 前置 `FATAL_ERROR`（供绕过 `build.ps1` 直接调 CMake 的场景），报错中同样指向 `scripts/install-build-deps.ps1` 与手动 `MSIX.Packaging` 最小闭包方案（含 GUI 备选 `.NET WinUI 应用开发工具` 及其 8 GB 体积提示）。
 - CMake 配置阶段执行一次 MSBuild `Restore`（获取 Foundation 头文件与 `Bootstrap.lib` 以编译 `bnp_bootstrap_tests`）。
-- Ninja 自定义命令通过 `cmake/RunMsBuild.cmake` 运行 MSBuild `Restore` 和 `Build`：完整 stdout/stderr 保存到 `build/native/winui-logs/`，成功时只打印摘要行，失败时完整输出日志并让构建失败。
-- `cmake/StageWinUiApp.cmake` 使用**允许列表**重建干净的 `build/native/app/` 目录（只复制 `BNet-Patcher.exe`、`Bootstrap.dll`、两个 `.xbf`、`BNet-Patcher.pri`，加上 x86 插件和签名包），同时把运行所需的同名文件同步到 `build/native/` 根目录供直接运行。中间 `.winmd`、`.pdb` 和 WebView2 副本留在 `winui-bin/`，不进入 `app/`。
+- Ninja 自定义命令通过 `cmake/RunMsBuild.cmake` 运行 MSBuild `Restore` 和 `Build`：完整 stdout/stderr 保存到 `build/winui-logs/`，成功时只打印摘要行，失败时完整输出日志并让构建失败。
+- `cmake/StageWinUiApp.cmake` 使用**允许列表**重建唯一干净便携目录 `build/app/`（只复制 `BNet-Patcher.exe`、`Bootstrap.dll`、两个 `.xbf`、`BNet-Patcher.pri`，加上 x86 插件和 `signatures/`），**不再向 `build/` 根目录复制 EXE/DLL/XBF/PRI**。MSBuild 原始链接输出中的中间 `.winmd`、`.pdb` 和 WebView2 副本留在 `build/winui-bin/`，不进入 `build/app/`。
+- 固定目录布局：CMake Ninja 主构建树为 `build/`（`scripts/build.ps1` 固定 `-B build -G Ninja`，检测到非 Ninja 的 `CMakeCache.txt` 会在配置前报错提醒清理）；原生测试可执行文件输出到 `build/bin/`、`bnp_core.lib` 到 `build/lib/`；Win32 插件子构建在 `build/payload-build/`；测试脚本从 `build/app/` 复制到 `build/test-output/` 下的隔离目录运行。
 
 ### 3.3 PRI / XBF 与 x86 插件外置的决定
 
@@ -199,7 +200,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 4. 实测体积与依赖
 
-### 4.1 `build/native/app/` 干净发布目录（Release，2026-12-29 加入战网账号切换后最新实测）
+### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，沿用 2026-12-29 加入战网账号切换后实测体积）
 
 | 文件 | 字节数 |
 |---|---:|
@@ -218,7 +219,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 - PRI + XBF 合计 `23,426` 字节（约 22.88 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录；BattleTag 读取使用 Windows 10+ 系统自带 `winsqlite3.dll` 运行时动态加载，不捆绑 SQLite 库或 DLL。
 - 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.86%**。
-- 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与索引（同样属于运行时生成数据）。
+- 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与索引（同样属于运行时生成数据）。**注意：`build/app/` 是由构建系统拥有的暂存目录，`StageWinUiApp.cmake` 每次暂存都会整体重建它**；需要长期运行或保存账号快照时请把 `build/app/` 复制到其他目录使用。仓库内测试脚本一律复制 `build/app/` 到 `build/test-output/` 下运行（含 `test-cli.ps1`，因 `--scan` 也会在 EXE 目录生成默认 `settings.json`），不直接执行 `build/app/` 内的 EXE。
 
 研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.847 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB，仅作历史记录。）
 
@@ -235,7 +236,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 1. Windows 10 1809（`10.0.17763.0`）或更高版本（代码 `TargetPlatformMinVersion` 设为 `10.0.17763.0`）；
 2. 已安装共享 **`Microsoft.WindowsAppRuntime.1.8` x64 Runtime**（最低框架版本 `8000.616.304.0`）；
-3. 完整复制 `app/` 目录内容（EXE、`agent-hook-x86.dll`、引导 DLL、两个 `.xbf`、`.pri` 和 `signatures/`），不能只复制 EXE。
+3. 完整复制 `build/app/` 目录内容（EXE、`agent-hook-x86.dll`、引导 DLL、两个 `.xbf`、`.pri` 和 `signatures/`），不能只复制 EXE。
 
 缺少第 2 项时明确报错退出，不自动下载、安装或请求 UAC。
 
@@ -250,6 +251,8 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 ## 6. 本轮验证证据
 
 所有测试均在本机非交互附加、不启动游戏、不启动 Battle.net、不下载语言包的条件下完成。
+
+> 路径书写说明（2026-12-30）：本节历史证据中的构建/暂存路径已按当前统一布局书写为 `build/` 与 `build/app/`；当时实际使用的旧子目录 `build/native/` 及旧 Visual Studio 缓存现已废弃并删除，测试可执行文件现位于 `build/bin/`。历史测试结论与当时验证范围保持不变。
 
 ### 6.1 构建与 CTest
 
@@ -270,21 +273,21 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 - **当时误判根因与处理**：用户安装 `MSIX.Packaging` 后，WindowsXaml targets 与 UWP props 均已就位，但脚本仍报 `xaml` 缺少，原因是脚本把 `VCLibs.Desktop` 子目录写成了带空格的 `Extension SDKs`（实际装在无空格 `ExtensionSDKs`）。当时先修复为兼容两种拼写并细化缺失明细，随后经进一步 MSBuild Target 验证确认本项目根本不用 VCLibs Extension SDK，遂按上方最新证据直接移除了该项检查。
 - **双宿主检测一致（当时）**：修复后 `install-build-deps.ps1 -DryRun` 在 `pwsh` 7 与 Windows PowerShell 5.1 下均输出“构建依赖已全部就绪……无需安装任何组件”并以退出码 `0` 结束。
-- **标准全链路真实跑通（无任何沙箱参数）**：在本机真实 VS 实例上执行 `pwsh -File .\scripts\build.ps1 -Configuration Release` 和 Windows PowerShell 5.1 执行 `scripts\build.ps1 -Configuration Release`，两者均通过构建前预检查、完成 CMake/Ninja、NuGet `MSBuild Restore succeeded`、官方 XAML targets `MSBuild Build succeeded`、`StageWinUiApp` 生成 `build/native/app/`，CTest **4/4 全部通过（100%）**，退出码均为 `0`。
+- **标准全链路真实跑通（无任何沙箱参数）**：在本机真实 VS 实例上执行 `pwsh -File .\scripts\build.ps1 -Configuration Release` 和 Windows PowerShell 5.1 执行 `scripts\build.ps1 -Configuration Release`，两者均通过构建前预检查、完成 CMake/Ninja、NuGet `MSBuild Restore succeeded`、官方 XAML targets `MSBuild Build succeeded`、`StageWinUiApp` 生成 `build/app/`，CTest **4/4 全部通过（100%）**，退出码均为 `0`。
 - **路径与负例测试（当时）**：在 Temp 临时目录验证了当时 `ExtensionSDKs` 与 `Extension SDKs` 两种拼写路径判定与缺失明细逻辑；两宿主下均通过，测试后临时目录已删除。
 
 **上一轮（依赖检测共享给 `build.ps1` 与构建前预检查）历史证据**：
 
 - **DryRun 零回归**：`install-build-deps.ps1` 改为 dot-source `scripts/build-deps-common.ps1` 并调用共享 `Resolve-BuildDepsDirectories` / `Get-InstalledVsInstances` / `Select-BestVsInstance` 后，在本机真实环境执行 `install-build-deps.ps1 -Yes -DryRun` 的完整输出与重构前基线**逐字节一致**（`powershell.exe` 5.1 与 `pwsh` 7 各 1625 字节，`True` 相等，退出码 `0`，仍计划 1 个根组件 `MSIX.Packaging`、约 61 包 / 347.29 MiB）；模拟输入 `n` 取消时两宿主退出码均为 `2`；全部 6 个 `.ps1` 在 5.1 与 7 Parser 下均 0 错误。
-- **真实本机缺 XAML targets 时拦截（当时用户尚未安装组件时的结果）**：用户安装官方 XAML targets 之前，运行 `build.ps1` 在 `powershell.exe -File` 与 `pwsh -File` 下均退出码 `1`，输出 `[缺少]` 的 XAML 项及原因并明确提醒运行 `install-build-deps.ps1`（含 `pwsh` 默认命令与 `powershell.exe` 5.1 命令）；`build/native/CMakeCache.txt` 时间戳不变，未调用安装器；在交互式 `&` 方式（`try/catch`）下抛出可捕获异常，PowerShell 宿主继续存活、未被 `exit` 关闭。
+- **真实本机缺 XAML targets 时拦截（当时用户尚未安装组件时的结果）**：用户安装官方 XAML targets 之前，运行 `build.ps1` 在 `powershell.exe -File` 与 `pwsh -File` 下均退出码 `1`，输出 `[缺少]` 的 XAML 项及原因并明确提醒运行 `install-build-deps.ps1`（含 `pwsh` 默认命令与 `powershell.exe` 5.1 命令）；`build/CMakeCache.txt` 时间戳不变，未调用安装器；在交互式 `&` 方式（`try/catch`）下抛出可捕获异常，PowerShell 宿主继续存活、未被 `exit` 关闭。
 - **隔离沙箱端到端验证（零真实安装、零真实编译写入）**：在 Temp 沙箱构造带空格的 VS 实例目录（假 `vswhere.exe`、`setup.exe` 探针、记录命令行参数并返回 0 的 `cmake.exe`/`ctest.exe`/`ninja.exe` 探针、完整的 SDK/VCLibs/UWP props 文件树，仅区分 XAML targets 有无），`build.ps1` 与 `install-build-deps.ps1` 通过参数指向沙箱目录运行；在 **5.1 与 `pwsh` 7 两套宿主下各跑一遍全部 7 组场景通过**：① 候选含 1 个仅缺 XAML 的实例与 1 个齐全实例时自动跳过前者选用后者并传对 `cmake`/`ctest`/`-DBNP_MSBUILD_EXE`/`-DBNP_PLATFORM_TOOLSET=v145` 参数；② `-Configuration Debug -SkipTests` 传 Debug 且不调用 `ctest`；③ 仅存在缺 XAML 实例时 `build.ps1` 退出 `1` 且不调用 `cmake`/`ctest`/`setup.exe`，同一环境下 `install-build-deps.ps1 -DryRun` 同样算出 `缺失依赖项数: 1` 且根组件为 `MSIX.Packaging`（共享逻辑一致性实证）；④ 无任何实例时提示 Build Tools 与 `install-build-deps.ps1` 并退出 `1`；⑤ 无 `vswhere.exe` 时经 `_Instances\*\state.json` 回退发现实例并正常走构建分支；⑥ `-VsInstallationPath` 覆盖生效；⑦ `cmake` 返回码 `7` 时正确传播 `CMake configure failed: 7` 且跳过 `ctest`。全程未修改系统 VS 安装，测试后沙箱已清理。
 
 **上一轮（删除 `NativeXaml.targets`、切换官方 MSBuild C++ XAML targets 与官方中文产品名）历史证据与边界**：
 
-- **前置拦截实测（历史记录：当时用户尚未在 VS 中安装官方 XAML targets 组件，现已安装并跑通）**：程序与测试均不擅自修改用户 VS 安装；用户曾在 GUI 预览中查看 `.NET WinUI 应用开发工具`，发现其带出 C# 组件且预览总空间达 8.05 GB 后未执行安装，之后改用最小闭包 `MSIX.Packaging` 安装。当时实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/native/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出预期文件路径和安装方式，不会回退自写编排。
+- **前置拦截实测（历史记录：当时用户尚未在 VS 中安装官方 XAML targets 组件，现已安装并跑通）**：程序与测试均不擅自修改用户 VS 安装；用户曾在 GUI 预览中查看 `.NET WinUI 应用开发工具`，发现其带出 C# 组件且预览总空间达 8.05 GB 后未执行安装，之后改用最小闭包 `MSIX.Packaging` 安装。当时实测 `scripts/build.ps1` 在 Windows PowerShell 5.1（`.ps1` 含 UTF-8 BOM）和 PowerShell 7 下都以退出码 `1` 给出完整中文安装提示，且 `build/CMakeCache.txt` 时间戳完全未变；在 `vcvars64` 环境下直接调用 `cmake` 配置临时目录，也在 `CMakeLists.txt` 前置检查处以 `FATAL_ERROR` 报出预期文件路径和安装方式，不会回退自写编排。
 - **只读 `setup.exe export` 预演验证 `--add` 行为**：用 `.NET ProcessStartInfo.ArgumentList` 正确传递含空格路径参数运行 `setup.exe export`（纯只读，退出码 `0`），确认 `--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging` 会写入 `.vsconfig` 的 `components` 且无 `Cannot find` 警告，而 `--add PackageGroup.UWP.Common.Build`（`type=Group`）与 `--add Windows.Build`（`type=Vsix`）均记 Warning 并不写入 `.vsconfig`。
 - **官方 targets 真实编译验证（隔离沙箱模拟组件已安装路径，不写入系统 VS 目录）**：从 `catalog.json` 对应微软官方 CDN payload 下载并提取 `Windows.Build` VSIX、`VC.MSBuild.v180.Base/X64/X86.UWP` VSIX 与 `VC_CRT.Desktop.Appx.140.msi`（含外置 CAB）到 Temp 沙箱，仅在命令行通过标准 MSBuild 全局属性 `-p:VCTargetsPath`、`-p:_CppCommonExtensionTargets`（指向沙箱内微软官方未修改的 `v18.0\Microsoft.Windows.UI.Xaml.CPP.Targets`）、`-p:SDKExtensionDirectoryRoot` 模拟组件已安装后的文件位置，其余 MSBuild 参数与 `cmake/RunMsBuild.cmake` 完全一致，直接编译仓库真实 `ui/BNet-Patcher.WinUI.vcxproj`：
-  - 清空 `winui-obj`/`winui-bin` 后从零 Release 构建：`Restore` 与 `Build` 均退出码 `0`，`/W4` 下 **0 警告、0 错误**；随后运行未修改的 `cmake/StageWinUiApp.cmake` 生成真实 `build/native/app/` 与 `build/native/` 输出。
+  - 清空 `winui-obj`/`winui-bin` 后从零 Release 构建：`Restore` 与 `Build` 均退出码 `0`，`/W4` 下 **0 警告、0 错误**；随后运行当时的 `cmake/StageWinUiApp.cmake` 生成便携暂存输出（现固定为 `build/app/`，不再另存构建根目录副本）。
   - 独立 Debug 构建（`Configuration=Debug`、`MultiThreadedDebug`）：`Restore` 与 `Build` 均退出码 `0`，**0 警告**；暂存到独立目录验证通过（测试后清理临时目录）。
 - **单元与策略测试**：在隔离目录以 `-DBNP_BUILD_APP=OFF` 编译最新 `bnp_core`（含新的 `product.cpp` 中文名与 `test_main.cpp` 新断言），CTest **3/3 通过**（`bnp_unit_tests`、`bnp_native_injection`、`bnp_native_policy`）；`bnp_bootstrap_tests.exe` 直接运行通过。`product.cpp` 中所有中文显示名与类型词另经 Python 脚本与战网官方缓存 `strings['zhCN']` 值做逐字相等比对，全部精确命中。
 - **安装组件后的标准全链路补跑（已完成，见上方最新实测证据）**：用户安装 `MSIX.Packaging` 最小闭包后，已无沙箱参数地在 `pwsh` 7 和 Windows PowerShell 5.1 下跑通 `scripts\build.ps1 -Configuration Release` 标准 Ninja + `RunMsBuild.cmake` + CTest 4/4 全链路（期间修复了 VCLibs `ExtensionSDKs` 目录名误判）。
@@ -316,7 +319,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 **以下为 2026-12-23 迁移时的历史证据（保留作追溯，非本轮新跑结果）**：
 
-- 冒烟脚本从暂存目录整目录复制（验证干净发布目录本身自足），在暂停配置下运行。本轮官方 targets 构建的 Release 暂存目录（`build/native/app/`）在 **PowerShell 7** 和 **Windows PowerShell 5.1**（`powershell.exe -File`）下均通过；Debug 官方 targets 暂存目录在 PowerShell 7 下也通过（测试后清理 Debug 临时目录）。
+- 冒烟脚本从暂存目录整目录复制（验证干净发布目录本身自足），在暂停配置下运行。本轮官方 targets 构建的 Release 暂存目录（`build/app/`）在 **PowerShell 7** 和 **Windows PowerShell 5.1**（`powershell.exe -File`）下均通过；Debug 官方 targets 暂存目录在 PowerShell 7 下也通过（测试后清理 Debug 临时目录）。
 - UIA 快照子进程的平台策略已改为：**优先使用默认平台 `pwsh`**（`Get-Command pwsh -CommandType Application`），仅当系统未安装 `pwsh` 时才回退内置 `powershell.exe`；子快照脚本自身同时兼容两种宿主，结果 JSON 用 `[IO.File]::WriteAllText`（无 BOM UTF-8）写入，消除 PS 5.1 / PS 7 `Set-Content -Encoding utf8` 默认是否带 BOM 的差异。
 - 实测通过项：
   - 干净目录 7 个必需文件全部存在；暂停状态为 `gray`，Agent 状态 `paused`，无受保护产品，日志无 `agent_attached`/`product_protected`/`agent_attach_error`；
@@ -369,11 +372,14 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 & .\scripts\smoke-agent.ps1 -CrashController
 ```
 
-构建目录约定：
+构建与产物目录约定（全部固定，不再使用旧的 `build/native/` 或 `build/` 根目录 EXE 副本）：
 
-- `build/native/`：CMake Ninja 主构建目录（不要覆盖根 `build/` 下另一套 Visual Studio 缓存）。
-- `build/native/app/`：干净的发布布局目录，用于复制分发和体积统计。
-- `build/native/winui-obj/`、`build/native/winui-bin/`、`build/native/winui-logs/`：MSBuild 中间目录、原始链接输出和 MSBuild 日志（`winui-bin/` 含 `.pdb`、中间 `.winmd` 及 NuGet 复制到本地的 WebView2 副本，**只通过 `StageWinUiApp.cmake` 按允许列表取文件，不要整目录分发**）。
+- `build/`：唯一 CMake Ninja 主构建目录（`scripts/build.ps1` 固定 `-B build -G Ninja`；若发现非 Ninja 生成器的 `CMakeCache.txt` 会在配置前报错提醒删除缓存，不混用 Visual Studio 与 Ninja 缓存）。
+- `build/app/`：唯一干净便携运行/发布目录（允许列表 7 个文件），用于复制分发和体积统计。每次暂存整体重建；不要在此目录长期保存个人 `settings.json` 或 `state/accounts/` 快照。
+- `build/bin/`、`build/lib/`：CMake 原生测试可执行文件（`bnp_tests.exe`、`bnp_account_tests.exe`、`bnp_native_injection_tests.exe`、`bnp_bootstrap_tests.exe` 及同目录引导 DLL）和 `bnp_core.lib`。
+- `build/payload-build/`：x86 Win32 插件子构建目录（`<Config>/` 下生成 `agent-hook-x86.dll`、`native-injection-probe.dll`、`native-test-target.exe`、`native-policy-tests.exe` 和 `detours.lib`）。
+- `build/winui-obj/`、`build/winui-bin/`、`build/winui-logs/`：MSBuild 中间目录、原始链接输出和 MSBuild 日志（`winui-bin/` 含 `.pdb`、中间 `.winmd` 及 NuGet 复制到本地的 WebView2 副本，**只通过 `StageWinUiApp.cmake` 按允许列表取文件，不要整目录分发或直接运行其中的 EXE**）。
+- `build/test-output/`：CLI、托盘冒烟、受控 Agent 冒烟与 CTest 单元测试的隔离工作/输出目录。`test-cli.ps1`、`smoke-tray.ps1`、`smoke-agent.ps1` 都从这里运行 `build/app/` 的隔离副本，不修改干净暂存目录。
 
 ## 8. 仍未完成的发布门槛
 

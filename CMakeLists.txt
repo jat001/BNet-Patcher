@@ -10,6 +10,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# Keep native executables/libraries out of the CMake build root and out of the clean staged app directory.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+
 option(BNP_BUILD_APP "Build the Windows tray application" ON)
 if(NOT BNP_PAYLOAD_GENERATOR)
     if(MSVC_VERSION GREATER_EQUAL 1950)
@@ -37,6 +41,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(detours)
 
 set(BNP_PAYLOAD_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/payload-build")
+set(BNP_PAYLOAD_CONFIG_DIR "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>")
 ExternalProject_Add(native_payload
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/payload"
     BINARY_DIR "${BNP_PAYLOAD_BINARY_DIR}"
@@ -47,6 +52,11 @@ ExternalProject_Add(native_payload
         "-DBNP_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
     BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config $<CONFIG>
         --target agent-hook-x86 native-injection-probe native-test-target native-policy-tests
+    BYPRODUCTS
+        "${BNP_PAYLOAD_CONFIG_DIR}/agent-hook-x86.dll"
+        "${BNP_PAYLOAD_CONFIG_DIR}/native-injection-probe.dll"
+        "${BNP_PAYLOAD_CONFIG_DIR}/native-test-target.exe"
+        "${BNP_PAYLOAD_CONFIG_DIR}/native-policy-tests.exe"
     INSTALL_COMMAND ""
     BUILD_ALWAYS TRUE
 )
@@ -156,7 +166,7 @@ if(BNP_BUILD_APP)
         "-p:BnpOutDir=${BNP_WINUI_BIN_DIR}/"
         "-p:BnpSourceDir=${CMAKE_CURRENT_SOURCE_DIR}/src"
         "-p:BnpUiDir=${CMAKE_CURRENT_SOURCE_DIR}/ui"
-        "-p:BnpCoreLibPath=${CMAKE_CURRENT_BINARY_DIR}/bnp_core.lib"
+        "-p:BnpCoreLibPath=${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}/bnp_core.lib"
         "-p:BnpJsonIncludeDir=${nlohmann_json_SOURCE_DIR}/include"
     )
 
@@ -189,13 +199,6 @@ if(BNP_BUILD_APP)
         message(FATAL_ERROR "Windows App SDK Foundation NuGet binaries are incomplete under ${_pkg_folder}")
     endif()
 
-    add_custom_target(copy_native_payload ALL
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/agent-hook-x86.dll"
-            "${CMAKE_CURRENT_BINARY_DIR}/agent-hook-x86.dll"
-    )
-    add_dependencies(copy_native_payload native_payload)
-
     set(BNP_WINUI_OUTPUTS
         "${BNP_APP_DIR}/BNet-Patcher.exe"
         "${BNP_APP_DIR}/Microsoft.WindowsAppRuntime.Bootstrap.dll"
@@ -203,8 +206,17 @@ if(BNP_BUILD_APP)
         "${BNP_APP_DIR}/MainWindow.xbf"
         "${BNP_APP_DIR}/BNet-Patcher.pri"
         "${BNP_APP_DIR}/agent-hook-x86.dll"
-        "${CMAKE_CURRENT_BINARY_DIR}/BNet-Patcher.exe"
-        "${CMAKE_CURRENT_BINARY_DIR}/Microsoft.WindowsAppRuntime.Bootstrap.dll"
+    )
+
+    file(GLOB BNP_WINUI_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/*.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/*.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/*.xaml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui/*.idl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/signatures/*.json"
     )
 
     set(BNP_MSBUILD_RUN_COMMON
@@ -216,7 +228,7 @@ if(BNP_BUILD_APP)
         "-DBNP_OUT=${BNP_WINUI_BIN_DIR}"
         "-DBNP_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src"
         "-DBNP_UI_DIR=${CMAKE_CURRENT_SOURCE_DIR}/ui"
-        "-DBNP_CORE_LIB=${CMAKE_CURRENT_BINARY_DIR}/bnp_core.lib"
+        "-DBNP_CORE_LIB=$<TARGET_FILE:bnp_core>"
         "-DBNP_JSON_INCLUDE=${nlohmann_json_SOURCE_DIR}/include"
         "-DBNP_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/winui-logs"
     )
@@ -231,50 +243,26 @@ if(BNP_BUILD_APP)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunMsBuild.cmake"
         COMMAND "${CMAKE_COMMAND}"
             "-DBNP_BIN_DIR=${BNP_WINUI_BIN_DIR}"
-            "-DBNP_PAYLOAD_DLL=${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/agent-hook-x86.dll"
+            "-DBNP_PAYLOAD_DLL=${BNP_PAYLOAD_CONFIG_DIR}/agent-hook-x86.dll"
             "-DBNP_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
             "-DBNP_STAGE_DIR=${BNP_APP_DIR}"
-            "-DBNP_ROOT_DIR=${CMAKE_CURRENT_BINARY_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWinUiApp.cmake"
         COMMAND "${CMAKE_COMMAND}" -E touch "${BNP_WINUI_STAMP}"
         DEPENDS
             bnp_core
-            copy_native_payload
+            "${BNP_PAYLOAD_CONFIG_DIR}/agent-hook-x86.dll"
             "${BNP_WINUI_PROJ}"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/packages.lock.json"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.idl"
             "${CMAKE_CURRENT_SOURCE_DIR}/ui/app.manifest"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/app.rc"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ui/app.ico"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWinUiApp.cmake"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunMsBuild.cmake"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/bootstrap.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/bootstrap.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/tray.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/tray.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_host.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/status_text.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/controller.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/agent.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/process.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/startup.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/accounts.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/accounts.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/app_host.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_session.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/ui_session.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/host_context.hpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/App.xaml.h"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/MainWindow.xaml.h"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/pch.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/ui/pch.h"
+            ${BNP_WINUI_SOURCES}
         VERBATIM
     )
     add_custom_target(BNet-Patcher ALL DEPENDS ${BNP_WINUI_OUTPUTS})
-    add_dependencies(BNet-Patcher bnp_core native_payload copy_native_payload)
+    add_dependencies(BNet-Patcher bnp_core native_payload)
 endif()
 
 if(BUILD_TESTING)
@@ -294,13 +282,14 @@ if(BUILD_TESTING)
     add_dependencies(bnp_native_injection_tests native_payload)
     add_test(NAME bnp_native_injection
         COMMAND bnp_native_injection_tests
-            "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-test-target.exe"
-            "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-injection-probe.dll"
+            "${BNP_PAYLOAD_CONFIG_DIR}/native-test-target.exe"
+            "${BNP_PAYLOAD_CONFIG_DIR}/native-injection-probe.dll"
     )
     add_test(NAME bnp_native_policy
-        COMMAND "${BNP_PAYLOAD_BINARY_DIR}/$<CONFIG>/native-policy-tests.exe"
+        COMMAND "${BNP_PAYLOAD_CONFIG_DIR}/native-policy-tests.exe"
     )
 
+    set(BNP_CTEST_NAMES bnp_unit_tests bnp_account_tests bnp_native_injection bnp_native_policy)
     if(BNP_BUILD_APP)
         add_executable(bnp_bootstrap_tests tests/bootstrap_tests.cpp src/bootstrap.cpp)
         target_include_directories(bnp_bootstrap_tests PRIVATE
@@ -315,5 +304,9 @@ if(BUILD_TESTING)
                 "$<TARGET_FILE_DIR:bnp_bootstrap_tests>/Microsoft.WindowsAppRuntime.Bootstrap.dll"
         )
         add_test(NAME bnp_bootstrap COMMAND bnp_bootstrap_tests)
+        list(APPEND BNP_CTEST_NAMES bnp_bootstrap)
     endif()
+
+    # Keep test temporary directories under build/test-output/ regardless of the caller's directory.
+    set_tests_properties(${BNP_CTEST_NAMES} PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 endif()

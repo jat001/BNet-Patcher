@@ -5,12 +5,18 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build\native'
-$exe = Join-Path $build 'BNet-Patcher.exe'
-if (-not (Test-Path $exe)) { throw 'Build the Release executable first.' }
+$build = Join-Path $root 'build'
+$appSource = Join-Path $build 'app'
+$appSourceExe = Join-Path $appSource 'BNet-Patcher.exe'
+if (-not (Test-Path -LiteralPath $appSourceExe -PathType Leaf)) { throw "Build the Release application first (expected $appSourceExe)." }
 $outputDirectory = Join-Path $build 'test-output\cli'
 Remove-Item $outputDirectory -Recurse -Force -ErrorAction SilentlyContinue
 New-Item $outputDirectory -ItemType Directory -Force | Out-Null
+# --scan writes default settings.json beside the EXE; run an isolated copy so build/app stays a clean 7-file staging directory.
+$isolatedApp = Join-Path $outputDirectory 'app'
+New-Item $isolatedApp -ItemType Directory -Force | Out-Null
+Copy-Item (Join-Path $appSource '*') $isolatedApp -Recurse -Force
+$exe = Join-Path $isolatedApp 'BNet-Patcher.exe'
 
 function Invoke-Bnp([string]$Name, [string[]]$Arguments) {
     $quoted = $Arguments | ForEach-Object {
@@ -72,7 +78,7 @@ if ($missing.ExitCode -eq 0) { throw 'Missing verify-agent input was accepted.' 
 
 $verified = $false
 if ($AgentPath) {
-    $verify = Invoke-Bnp 'verify' @('--verify-agent', $AgentPath, (Join-Path $build 'signatures'))
+    $verify = Invoke-Bnp 'verify' @('--verify-agent', $AgentPath, (Join-Path $isolatedApp 'signatures'))
     if ($verify.ExitCode -ne 0) { throw "Agent verification failed: $(Get-Content $verify.Stderr -Raw -Encoding UTF8)" }
     $verified = $true
 }

@@ -13,6 +13,9 @@
 只要有任一 VS / Build Tools 实例全部满足即选用该实例继续构建；若没有任何实例全部满足，则列出缺失明细，
 提醒用户先运行 scripts/install-build-deps.ps1，并以非零状态终止（抛异常，不调用 exit 关闭交互会话）。
 脚本不会自动安装依赖、不会修改用户的 VS 安装、不会下载语言包，也不会回退自写 XAML targets。
+固定输出目录：CMake Ninja 主构建目录为 build/，干净便携可运行/发布目录为 build/app/（仅此一处），
+原生测试程序在 build/bin/、静态库在 build/lib/、测试隔离输出在 build/test-output/；不再使用 build/native/ 或向构建根目录复制 EXE/DLL。
+若 build/ 中已有非 Ninja 生成器的 CMakeCache.txt，脚本会在配置前报错提醒清理，不混用生成器缓存。
 默认平台为 pwsh（PowerShell 7+），同时兼容 Windows PowerShell 5.1（powershell.exe）。
 
 .PARAMETER Configuration
@@ -165,7 +168,17 @@ $platformToolsetDir = Join-Path $vcVersionDir.FullName 'Platforms\x64\PlatformTo
 $platformToolset = (Get-ChildItem -LiteralPath $platformToolsetDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1).Name
 if (-not $platformToolset) { throw 'Could not determine MSVC PlatformToolset directory.' }
 
-$build = Join-Path $root 'build\native'
+$build = Join-Path $root 'build'
+$cacheFile = Join-Path $build 'CMakeCache.txt'
+if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
+    $cacheContent = [System.IO.File]::ReadAllText($cacheFile)
+    $generatorMatch = [regex]::Match($cacheContent, '(?m)^CMAKE_GENERATOR:INTERNAL=([^\r\n]+)')
+    if ($generatorMatch.Success -and $generatorMatch.Groups[1].Value.Trim() -ne 'Ninja') {
+        $foundGenerator = $generatorMatch.Groups[1].Value.Trim()
+        $cmakeFilesDir = Join-Path $build 'CMakeFiles'
+        throw "固定构建目录 $build 中存在非 Ninja 的 CMake 缓存（当前生成器: $foundGenerator）。请删除 $cacheFile 与 $cmakeFilesDir（或清空 build 目录）后重试；不要混用 Visual Studio 与 Ninja 生成器。"
+    }
+}
 & $cmake -S $root -B $build -G Ninja `
     "-DCMAKE_MAKE_PROGRAM=$ninja" `
     "-DCMAKE_BUILD_TYPE=$Configuration" `

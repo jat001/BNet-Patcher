@@ -55,7 +55,14 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
 pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Configuration Release
 ```
 
-构建产物位于 `build/native/`，其中 `build/native/app/` 是按允许列表整理的干净发布目录。构建方式与依赖说明见 `docs/12-winui-migration.md`。
+构建目录与产物路径固定如下：
+
+- `build/app/`：唯一干净便携运行/发布目录（按允许列表整理的 7 个文件），复制分发或手动运行时使用整个目录；脚本每次暂存会重建它，长期保存个人设置或账号快照请复制到其他目录运行。
+- `build/`：唯一 CMake Ninja 主构建目录（不混用 Visual Studio 生成器缓存，不再使用旧的 `build/native/` 子目录，也不再向构建根目录复制 EXE/DLL）。
+- `build/bin/`、`build/lib/`：原生测试可执行文件与 `bnp_core.lib` 静态库。
+- `build/test-output/`：CLI、托盘冒烟、Agent 冒烟和单元测试的隔离运行与输出目录（测试脚本从 `build/app/` 复制到此处运行，不污染干净发布目录）。
+
+构建方式与依赖说明见 `docs/12-winui-migration.md`。
 
 程序默认手动启动，可在设置中改为登录 Windows 后启动。设置、日志、状态和备份均保存在程序所在目录。
 

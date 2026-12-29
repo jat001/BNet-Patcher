@@ -132,8 +132,8 @@
    - 原有断言全部通过（6 产品行、6 个 `Header_*`、6 个固定按钮集合、响应式列宽、单实例、最小尺寸夹紧、干净退出）。
    - 针对本次反馈的真实环境 UIA 断言（在临时副本中运行，完整邮箱仅在内存比对）：未保存时主切换按钮禁用且主列表为空；`AccountPrimaryText` 含完整当前邮箱（无 `***`）且 `PrimaryTagInferred=True`（本机真实用 `winsqlite3` 读到 `Jat#…` 推断昵称）；`AccountCaptureButton` 能打开含 `AccountCaptureDialogCombo`、`AccountCaptureTagCombo`、`AccountCaptureTagHint` 的弹窗，邮箱框 `ValuePattern` 文本等于完整当前邮箱（无 `***`），昵称框预填含 `#` 的 BattleTag（`DialogTagPrefilled=True`）；点击“取消”后弹窗关闭，且 `state\accounts` 目录未被创建。
    - 过程中通过 UIA 实测发现并修复了两个真实问题：一是 Controller 循环只刷 `.accounts` 向量漏刷 `primaryLogin` 等新字段导致首启显示“未检测到”；二是弹窗局部控件重复 `Append` 抛 `0x800F1000 Element is already the child of another element`。均已修复并复测通过。
-   - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；`build\native\BNet-Patcher.exe` 与 `build\native\app\BNet-Patcher.exe` 均已更新为最新构建。
-4. **体积**：最新干净发布目录 `build/native/app/` 实测 **1,937,049 字节（约 1.847 MiB，7 个文件）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
+   - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；干净便携产物 `build/app/BNet-Patcher.exe` 已更新为最新构建（2026-12-30 起统一只输出到 `build/app/`，不再复制到 `build/` 根目录，也不再使用 `build/native/`）。
+4. **体积**：最新干净发布目录 `build/app/` 实测 **1,937,049 字节（约 1.847 MiB，7 个文件）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
 
 ### 环境观察与未验收项（明确边界）
 

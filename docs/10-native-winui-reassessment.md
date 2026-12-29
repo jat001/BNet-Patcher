@@ -187,7 +187,7 @@ XAML 编译可能产生 PRI/XBF 等资源文件。因此新目标应表述为“
 | 参考 CNWoW_Patcher | 实测 **188.5 KiB**，功能与复杂度不同 |
 | 原生控制器 + x86 插件 + Win32 开发版（已实现过） | 实测合计 **913,920 字节，约 0.87 MiB** |
 | 原生引擎 + WinUI 3，共享 Runtime（研究预算） | 应用自有目录研究预算 **约 2–8 MiB** |
-| **原生引擎 + WinUI 3，共享 Runtime（最终实测）** | **`build/native/app/` 完整 7 文件合计 1,636,073 字节，约 1.560 MiB**（官方 MSBuild C++ XAML targets 构建；含插件、XBF/PRI、Bootstrap.dll 和签名包；不含共享 Runtime） |
+| **原生引擎 + WinUI 3，共享 Runtime（首次迁移实测）** | **当时干净发布目录（现固定为 `build/app/`）完整 7 文件合计 1,636,073 字节，约 1.560 MiB**（官方 MSBuild C++ XAML targets 构建；含插件、XBF/PRI、Bootstrap.dll 和签名包；不含共享 Runtime；加入账号切换后的最新体积见 `12-winui-migration.md`） |
 
 这些预算是后续原型的测量目标，不是当前成果，也不是虚构的发布承诺。188 KiB 不应作为硬指标；为了压到该尺寸而手写复杂机器码或移除必要校验，会损害可靠性。
 

@@ -29,20 +29,24 @@ Frida 和 MSVC 运行库均为静态链接，不需要额外 Frida/VC Runtime DL
 
 ## 3. 构建
 
-要求 Windows、Visual Studio 的 MSVC x64 工具和 CMake 3.24+。构建脚本会自动寻找 Visual Studio 自带的 CMake/Ninja：
+> **当前路径约定（2026-12-30 更新）**：当前主干的构建目录与产物路径已统一：`build/` 是唯一 CMake Ninja 主构建目录，唯一干净便携运行/发布目录是 `build/app/`（含 `BNet-Patcher.exe`、`agent-hook-x86.dll` 和 `signatures/`），原生测试程序位于 `build/bin/`。本文最初记录的 Frida 版单文件 `build/BNet-Patcher.exe` 与旧的 `build/native/` 目录均已废弃清理。下方未特别标注的命令均为当前可用命令；历史依赖说明仅用于理解提交 `2ece858`。
+
+要求 Windows、Visual Studio 的 MSVC x64 工具、CMake 3.24+、Ninja、MSBuild 与官方 C++ XAML targets（详见 `README.md` 与 `12-winui-migration.md`）。构建脚本会自动寻找满足依赖的 Visual Studio 实例并使用其 CMake/Ninja：
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release
 ```
 
-输出：`build/BNet-Patcher.exe`，以及复制到 `build/signatures/` 的适配包。
+当前输出：`build/app/BNet-Patcher.exe` 及同目录便携文件（插件、引导 DLL、XBF/PRI、`build/app/signatures/`），测试程序在 `build/bin/`。
 
-CMake 只下载声明的代码依赖，不下载游戏或语言包：
+当前 CMake 只下载声明的代码依赖（nlohmann/json `3.12.0` 与 Detours `4.0.1`，哈希见 `CMakeLists.txt`），不下载游戏或语言包。
+
+**历史记录（仅提交 `2ece858` Frida 版）**：当时曾输出 `build/BNet-Patcher.exe`（Frida 静态链接大文件）与 `build/signatures/`，并额外下载 `frida-core`；当前版本已完全不使用 Frida。`2ece858` 固定下载的两个归档哈希如下（其中 nlohmann/json 沿用至今，Detours 哈希见 `CMakeLists.txt`）：
 
 - nlohmann/json `3.12.0`，归档 SHA-256 `42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa`；
-- frida-core devkit `17.32.1`，归档 SHA-256 `ca40704c18bc1a1993a47dce7564e91d8630a80192773085135060d6ba2d5511`。
+- frida-core devkit `17.32.1`（已移除），归档 SHA-256 `ca40704c18bc1a1993a47dce7564e91d8630a80192773085135060d6ba2d5511`。
 
-两个归档均在 CMake 中固定哈希。升级版本时必须同时审阅并更新对应哈希。
+当前所有 CMake 外部依赖的版本与归档哈希仍以根目录 `CMakeLists.txt` 固定值为准。
 
 ## 4. 可复现测试
 
@@ -50,9 +54,10 @@ CMake 只下载声明的代码依赖，不下载游戏或语言包：
 
 ```powershell
 & .\scripts\build.ps1 -Configuration Release
-& .\build\bnp_tests.exe .\signatures 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
-node --check .\src\agent_hook.js
+& .\build\bin\bnp_tests.exe .\signatures 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
 ```
+
+（历史提交 `2ece858` 另有 `node --check .\src\agent_hook.js`，当前已删除 JS 钩子，不再执行。）
 
 默认 CTest 不依赖本机 Agent；显式传入第二个参数时才启用真实样本校验。测试只读取磁盘 PE，并在构建目录制作不执行的篡改副本，不启动或附加 Agent。
 
@@ -77,11 +82,11 @@ node --check .\src\agent_hook.js
 也可直接运行：
 
 ```powershell
-& .\build\BNet-Patcher.exe --scan --output .\build\local-scan.json
-& .\build\BNet-Patcher.exe --verify-agent 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
+& .\build\app\BNet-Patcher.exe --scan --output .\build\test-output\local-scan.json
+& .\build\app\BNet-Patcher.exe --verify-agent 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'
 ```
 
-`--scan` 的“只读”指不修改 Agent、游戏、Product Config 或更新状态；便携设置和指定诊断输出仍按设计写入 EXE 目录或指定路径。CLI 使用 stdout/stderr 和退出码，不弹模态错误框。
+`--scan` 的“只读”指不修改 Agent、游戏、Product Config 或更新状态；便携设置和指定诊断输出仍按设计写入 EXE 目录或指定路径（因此在 `build/app/` 直接执行 `--scan` 会生成 `build/app/settings.json`，需要保持干净 7 文件目录时请优先用 `scripts/test-cli.ps1`，它会自动复制到 `build/test-output/cli/app/` 中运行）。CLI 使用 stdout/stderr 和退出码，不弹模态错误框。
 
 ### 无注入托盘冒烟
 

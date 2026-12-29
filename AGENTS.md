@@ -11,8 +11,8 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 - 设计已确认，可独立完成的核心技术研究已完成。
 - 原生内存引擎迁移已完成：x64 C++ 控制器、x86 C++ Agent 插件和静态 Detours，Frida 与 JavaScript 已移除。
 - 真实 Agent 早期对象层、多 CN 产品、晚附加加载卸载和控制器崩溃恢复已验证；真实自然有效输出和正式发布门槛仍未完成。
-- 当前主构建目录为 `build/native/`；内存引擎实现与测试见 `docs/11-native-engine-migration.md`，WinUI 3 实现、体积与测试见 `docs/12-winui-migration.md`。
-- WinUI 3/C++ WinRT 共享 Windows App SDK 1.8 Runtime 迁移已完成：干净发布目录 `build/native/app/` 实测约 1.56 MiB，缺少 Runtime 时明确报错并失败关闭；提交 `2ece858` 的旧 Frida 构建仅作回退。
+- 当前唯一 CMake Ninja 主构建目录固定为 `build/`，干净便携运行/发布目录固定为 `build/app/`（不再使用 `build/native/`）；内存引擎实现与测试见 `docs/11-native-engine-migration.md`，WinUI 3 实现、体积与测试见 `docs/12-winui-migration.md`。
+- WinUI 3/C++ WinRT 共享 Windows App SDK 1.8 Runtime 迁移已完成：干净发布目录 `build/app/`（首次迁移基线约 1.56 MiB，最新体积实测见 `docs/12-winui-migration.md`），缺少 Runtime 时明确报错并失败关闭；提交 `2ece858` 的旧 Frida 构建仅作历史记录，不再生成。
 - `prototype/` 仅用于研究和回归，不是正式交付物，不随正式版分发。
 - 内存策略与 WinUI 界面均已落地；后续改动不要恢复 Frida/JavaScript，也不要在未验证内存行为的情况下顺手重写内存策略。
 
@@ -195,6 +195,7 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 - 不要重新开启 NuGet 包自带的 `WindowsAppSdkBootstrapInitialize` / `AutoInitialize` 自动初始化；必须保留 `src/main.cpp` 在 CLI 和单实例之后显式调用 `MddBootstrapInitialize2`（`options=None`），缺少共享 Runtime 时不得自动安装或请求 UAC。
 - XAML 构建只用微软官方 MSBuild C++ XAML targets：官方 `ApplicationType=Windows Store` + `AppContainerApplication=false` + `WindowsPackageType=None` + `DesktopCompatible=true` 属性链让官方 VC props 自动导入 `Microsoft.Windows.UI.Xaml.CPP.Targets`。**禁止恢复自写 `ui/NativeXaml.targets` 或任何手写 XAML 挂接/包装 `.cpp` 生成编排**，也不要让程序或构建脚本擅自修改用户的 VS 安装。缺官方 targets 时推荐用户用官方安装器最小闭包方式安装（`setup.exe modify --installPath <VS路径> --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive`：catalog 类型为 `Component` 而非 `Workload`，增量约 347 MiB、不带 C# Roslyn/4.8 SDK/ClickOnce）；若用户只接受 GUI「单个组件」手动勾选，则告知 `.NET WinUI 应用开发工具`（`Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp`）可用但会带出大量 C# 子组件（预览总空间约 8 GB）。维护组件清单时注意：GUI「单个组件」页只显示 `isUiGroup` 非真的项，但 `setup.exe modify --add` 走 `TrySelectPackageAsync` 不检查 `isUiGroup`（已用只读 `setup.exe export --add` 实测验证，详见 `docs/12-winui-migration.md` 3.1 节）。
 - 状态窗口“产品”和“类型”列使用 `src/product.cpp` 中已核对战网官方 `strings['zhCN']` 的中文译名；不要改回英文 `Retail`/`Classic` 或自造“永久服”“周年纪念服”等括号名。
+- 构建目录与产物路径固定：`build/`（唯一 Ninja 主构建目录，禁止混入 Visual Studio 生成器缓存）、`build/app/`（唯一便携运行/分发暂存目录，仅允许列表 7 文件，`StageWinUiApp.cmake` 每次重建该目录，不向 `build/` 根目录复制 EXE/DLL/XBF/PRI）、`build/bin/`（原生测试 EXE）、`build/lib/`（静态库）、`build/payload-build/`（Win32 子构建）、`build/test-output/`（测试隔离输出）。禁止恢复 `build/native/`。测试脚本必须从 `build/app/` 复制到 `build/test-output/` 下运行，不直接在 `build/app/` 内运行 EXE（避免生成 `settings.json`/`logs/`/`state/` 污染干净目录或误删账号快照）。
 - `settings.json`、`logs/`、`state/`、`backups/`、`signatures/` 均位于 EXE 所在目录。
 - EXE 目录不可写时明确报错，不静默改用 AppData。
 - 共享 Windows App SDK Runtime 不复制到应用目录，不自动安装；x86 插件若从资源提取，必须放在 EXE 同目录的受控状态目录并校验哈希。
@@ -209,7 +210,7 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 2. Frida、JavaScript 和脚本生成层已移除，C++/WinRT WinUI 3 共享 Runtime 界面已完成，干净发布目录实测约 1.56 MiB；
 3. 下一步完成真实自然有效输出、便携目录与缺 Runtime 实机环境验收，以及条件允许时的真实战网验收。
 
-新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。当前构建系统为根目录 `CMakeLists.txt`、`payload/CMakeLists.txt`、`ui/BNet-Patcher.WinUI.vcxproj`（由 CMake 自定义目标调用 MSBuild）和统一入口 `scripts/build.ps1`，主输出到 `build/native/`、干净发布目录到 `build/native/app/`；命令与证据边界见 `docs/11-native-engine-migration.md` 和 `docs/12-winui-migration.md`。
+新增代码应保持模块边界、错误隔离和失败关闭；不要因为原型使用固定路径、Python 全局状态或固定 RVA 而把这些做法带入正式实现。当前构建系统为根目录 `CMakeLists.txt`、`payload/CMakeLists.txt`、`ui/BNet-Patcher.WinUI.vcxproj`（由 CMake 自定义目标调用 MSBuild）和统一入口 `scripts/build.ps1`，主构建目录固定为 `build/`、干净便携运行/发布目录固定为 `build/app/`（测试程序 `build/bin/`、测试隔离输出 `build/test-output/`）；命令与证据边界见 `docs/11-native-engine-migration.md` 和 `docs/12-winui-migration.md`。
 
 必须区分以下证据：
 

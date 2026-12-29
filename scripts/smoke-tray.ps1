@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build\native'
+$build = Join-Path $root 'build'
 $appSource = $(if ($AppDirectory) { $AppDirectory } else { Join-Path $build 'app' })
 if (-not (Test-Path (Join-Path $appSource 'BNet-Patcher.exe'))) { throw 'Build the WinUI Release application first.' }
 if (@(Get-Process BNet-Patcher -ErrorAction SilentlyContinue).Count -gt 0) {
