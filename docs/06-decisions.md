@@ -61,12 +61,13 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - WinUI 3 窗口默认可调整大小，使用响应式布局和 DPI 适配；不再保留固定尺寸、固定列宽的 Win32 状态窗口。
 - 右键托盘图标打开菜单。
 - 不设置双击专属行为，不使用独立气泡面板。
-- 状态窗口只显示 Agent、产品分类、保护状态和简短错误。
-- 不提供语言安装、语言选择或更新按钮；这些操作均在战网完成。
+- 状态窗口显示 Agent、产品分类、保护状态、简短错误，以及 2026-12-29 经用户确认新增的“战网账号”切换卡片（详见下文 L 节与 `13-account-switching.md`）。
+- 托盘右键菜单允许“切换战网账号”子菜单。
+- 不提供语言安装、语言选择或更新按钮；这些操作均在战网完成。除战网账号切换外不扩展其他战网功能。
 
 ## G. 配置目录
 
-设置、日志、状态、备份和签名包均位于 EXE 所在目录。
+设置、日志、状态、备份和签名包均位于 EXE 所在目录。账号切换的凭据快照位于 `state/accounts/`，`Battle.net.config` 备份位于 `backups/`。
 
 若目录不可写则报错，不自动切换到 AppData。共享 Windows App SDK Runtime 安装在系统位置，不复制到便携目录；程序不自动安装它。x86 插件等资源若需提取，应放在 EXE 同目录下的受控状态目录并校验哈希。
 
@@ -99,3 +100,15 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 ## K. 原型处理
 
 保留 `prototype/` 作为研究和回归参考，不随正式版分发；原型中的启动脚本、Python 依赖和固定路径不视为最终功能。
+
+## L. 战网账号切换（2026-12-29 用户确认）
+
+用户明确要求加入战网账号切换功能，并确认对原“不读取、保存会话令牌/Cookie”及“状态窗口不提供战网已有功能”边界作如下精确修订：
+
+1. **凭据范围**：只使用战网本地已生成的加密登录凭据，不读取、不拦截、不保存密码，不调用 `CryptUnprotectData` 解密令牌内容，不碰 `WEB_TOKEN`，不做网络/认证拦截。
+   - 按账号原样读取、备份、恢复注册表 `HKCU\SOFTWARE\Blizzard Entertainment\Battle.net\UnifiedAuth` 下的 `REG_BINARY` DPAPI 密文值。实测（Battle.net 18141）值名为登录邮箱小写规范化后 UTF-8 字节的 Qt5 `qHash`（MurmurHash2，seed=0）8 位大写 hex。
+   - 切换退出战网后，仅删除（不读取、不备份）`%LOCALAPPDATA%\Battle.net\BrowserCaches\common\Network\` 下 `Cookies`、`Cookies-journal`、`Cookies-wal`、`Cookies-shm` 四个白名单文件，避免旧网页 SSO 会话抢占。
+   - 同时读写 `%APPDATA%\Battle.net\Battle.net.config` 的 `Client.SavedAccountNames`（目标置首、保留其余不重复项）与 `Client.AutoLogin="true"`，其余字段原样保留。
+2. **快照收录方式**：手动确认收录 + 切走时自动刷新原账号快照；不在后台静默猜测归属。按值名与登录名哈希精确绑定防止串号；切走时若原账号槽位已不存在则保留其旧快照不覆盖为空。
+3. **入口位置**：状态窗口新增“战网账号”卡片 + 托盘右键“切换战网账号”子菜单。托盘图标颜色只反映语言保护状态，不受账号切换结果影响。
+4. **安全与失败关闭**：有 WoW 游戏运行时拒绝切换；优雅关闭 `Battle.net.exe` 并等待退出后才写配置/注册表，必要时确认路径后强杀残留 `Battle.net.exe`；写前备份并校验 `Battle.net.config`，备份或写入失败恢复原配置并尽量重启原战网；不为账号切换请求 UAC。

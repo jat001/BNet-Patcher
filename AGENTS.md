@@ -40,7 +40,10 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 - 不锁游戏数据文件，不创建测试游戏 UID。
 - 不主动调用 `/update` 安装语言，不提供第二套语言安装、移除、文本/语音选择或更新界面。
 - 不使用 TLS/HTTP 中间人、本地反向代理或仅篡改 `/game` 响应的方案。
-- 不读取、保存、展示或导出 Cookie、`WEB_TOKEN`、Authorization、会话令牌及原始认证响应。
+- 严禁读取、拦截、解密、记录、展示或导出密码、`WEB_TOKEN`、Authorization、Cookie、会话令牌明文及原始认证响应，严禁网络/TLS 中间人或认证请求拦截。
+- 战网账号切换（2026-12-29 经用户确认新增，详见 `docs/13-account-switching.md`）仅允许两项凭据豁免，其余凭据一律不碰：
+  - 按账号原样读取、备份、保存和恢复 `HKCU\SOFTWARE\Blizzard Entertainment\Battle.net\UnifiedAuth` 下对应该账号的 `REG_BINARY` 加密值（值名为登录名规范化 UTF-8 的 MurmurHash2 8 位 hex；blob 作为不透明字节处理，**从不调用 `CryptUnprotectData` 解密其内容**，绝不触碰 `Launch Options` 下的 `WEB_TOKEN`/`ACCOUNT` 等值）；
+  - 切换账号关闭战网客户端后，仅删除（**不读取、不备份、不上传**）`%LOCALAPPDATA%\Battle.net\BrowserCaches\common\Network\` 下白名单会话缓存文件 `Cookies`、`Cookies-journal`、`Cookies-wal`、`Cookies-shm`，防止旧账号网页登录态抢占；绝不处理其他目录或文件。
 - 正常运行不需要 PCAP、ProcMon 或认证日志；含认证信息的研究材料不得提交或分享。
 
 不得把修改磁盘官方 Product Config 作为常规实现路线。文档允许的受控重连缓存处理是唯一例外，必须满足第 7 节的全部条件。
@@ -176,8 +179,15 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 ## 8. 托盘、目录与隐私
 
 - 单击托盘图标打开或聚焦状态窗口，右键打开菜单，不设置双击专属行为或独立气泡面板。
-- 图标只用绿、黄、红、灰表达总体状态；悬浮提示最多为程序名和简短总体状态，不展示多行产品或语言详情。
-- 状态窗口使用可调整大小、适配 DPI 的 WinUI 3 响应式布局，仅展示 Agent、产品分类、保护状态、最近刷新和简短错误，不提供战网已有功能；不提供语言安装、选择或更新按钮。
+- 图标只用绿、黄、红、灰表达语言保护总体状态；悬浮提示最多为程序名和简短总体状态，不展示多行产品或语言详情。账号切换成败不影响总体图标颜色。
+- 状态窗口使用可调整大小、适配 DPI 的 WinUI 3 响应式布局，展示 Agent、产品分类、保护状态、最近刷新、简短错误以及“战网账号”切换卡片（选择已收录账号切换、保存当前登录账号凭据）；除用户确认的战网账号切换外不提供其他战网已有功能；不提供语言安装、选择或更新按钮。
+- 托盘右键菜单除原有项外，允许包含“切换战网账号”子菜单（列出账号供点击切换并附“保存当前登录账号”项）。
+- 战网账号切换安全与隐私规则：
+  - 只使用战网本地已有的登录令牌密文槽位，不读取、不拦截、不保存密码；未收录有效快照的账号不做一键切换。
+  - 有 WoW 游戏进程运行时必须拒绝切换；切换前对正在使用的原账号尽力自动刷新其凭据快照，备份并校验 `Battle.net.config` 成功后才写入；写失败恢复原配置并尽量恢复原战网进程。
+  - 收录凭据由用户在战网正常登录后主动确认归属并触发“保存当前登录账号”（默认取 `Client.SavedAccountNames` 首位或用户在确认框中指定），不在后台静默猜测账号归属；快照槽位值名必须与该账号登录名哈希严格匹配，防止串号。
+  - 快照存放于 EXE 所在目录 `state/accounts/`：`<profileId>.dat` 外层用当前用户 DPAPI 信封（`CRYPTPROTECT_UI_FORBIDDEN`）加密保存完整登录名与对应的 `UnifiedAuth` 密文槽位，`accounts.json` 索引只存 `profileId`（登录名哈希前缀）、脱敏邮箱、用户备注、值名和更新时间；`Battle.net.config` 备份放 `backups/`。
+  - 日志只记录 `profile_id`、结果码、计数等脱敏字段，不记录完整邮箱、备注原文、令牌字节、Cookie 或配置备份内容。
 - 状态窗口为 WinUI 3 `Window`（`ui/MainWindow.xaml`），窗口更新通过 UI 线程 `DispatcherTimer` 读取 `Controller::snapshot()`，Controller 工作线程不得直接操作 XAML 控件。
 - 托盘隐藏消息窗口必须是隐藏普通顶层窗口（`WS_EX_TOOLWINDOW`、无 `WS_VISIBLE`、父窗口 `nullptr`），**不要改回 `HWND_MESSAGE`**：WinUI 消息泵不会把 `PostMessage` 投递的托盘回调和菜单命令分发给消息专用窗口（已实测验证）。
 - 不要重新开启 NuGet 包自带的 `WindowsAppSdkBootstrapInitialize` / `AutoInitialize` 自动初始化；必须保留 `src/main.cpp` 在 CLI 和单实例之后显式调用 `MddBootstrapInitialize2`（`options=None`），缺少共享 Runtime 时不得自动安装或请求 UAC。

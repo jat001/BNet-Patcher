@@ -28,7 +28,17 @@ Install & Build        Version Adapter / 签名校验
 Policy Engine <------- Product Config Hook
         |
 State Store / Logger / Backup Manager
+
+Account Switcher（src/accounts.*，Controller 调用，UI 通过 snapshot 与任务接口交互）
 ```
+
+### Account Switcher（2026-12-29 新增）
+
+负责战网账号凭据密文槽位快照与切换，边界与流程见 `06-decisions.md` L 节和 `13-account-switching.md`：
+
+- 令牌库抽象（生产为 HKCU `UnifiedAuth` 注册表，测试注入内存实现）与进程/启动钩子抽象，保证单元测试不接触真实注册表和用户战网文件。
+- 只读写账号自身的 `UnifiedAuth` 值名槽位（值名 = 登录名规范化 UTF-8 的 MurmurHash2 8 位 hex），从不解密令牌内容；只删除公共目录白名单 `Cookies*` 文件，不读取不备份。
+- 快照外层以当前用户 DPAPI（`CRYPTPROTECT_UI_FORBIDDEN`）加密存放于 EXE 目录 `state/accounts/`，索引文件只存脱敏信息。
 
 ### Controller
 
@@ -206,7 +216,8 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 
 ## 8. 安全与隐私
 
-- 不读取浏览器 Cookie，不保存 Battle.net 凭据。
+- 不读取 Cookie 内容、不保存密码或明文令牌，不拦截认证网络流量；账号切换仅在上述豁免范围内原样存取 `UnifiedAuth` DPAPI 密文槽位并仅删除公共会话 Cookie 缓存文件。
+- 账号切换快照与备份存放在便携目录 `state/accounts/` 与 `backups/`，索引与日志均脱敏。
 - 正式运行不需要抓包或读取认证日志。
 - 日志只记录非敏感产品配置状态。
 - 备份文件仅包含公开 Product Config，不包含账号信息。
