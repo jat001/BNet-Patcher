@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -54,12 +55,15 @@ public:
 
     // Account switching operations (UI thread safe; switch runs on Controller worker thread).
     bool requestAccountSwitch(const std::string& accountId);
-    AccountOpResult captureAccount(const std::string& accountId, const std::string& alias);
+    AccountOpResult captureAccountByLogin(const std::string& loginName, const std::string& alias,
+        const std::string& battleTag, std::uint64_t accountLo);
     AccountOpResult capturePrimaryAccount();
+    BattleTagSuggestion suggestBattleTag(const std::string& loginName);
 
 private:
     void run();
-    AccountOpResult runAccountCapture(bool primaryOnly, const std::string& accountId, const std::string& alias);
+    AccountOpResult runAccountCapture(const std::function<AccountOpResult()>& action,
+        bool primaryOnly, const std::string& knownLogId);
 
     std::filesystem::path executableDirectory_;
     Settings settings_;

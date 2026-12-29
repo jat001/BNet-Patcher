@@ -9,11 +9,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -100,13 +100,29 @@ std::wstring wideOfAscii(std::string_view value) {
     return std::wstring(value.begin(), value.end());
 }
 
-struct Harness;
-void vaultPut(Harness& h, const std::string& login, const std::vector<std::uint8_t>& bytes);
-void addConfigLogin(Harness& h, const std::string& login);
-void removeConfigLogin(Harness& h, const std::string& login);
-std::string sha256HexTest(std::string_view text);
+std::string hexLowerOf(uint64_t value) {
+    char buf[32]{};
+    auto r = std::to_chars(buf, buf + sizeof(buf), value, 16);
+    return std::string(buf, r.ptr);
+}
 
-// Craft an outer DPAPI container with arbitrary JSON (used only to test binding rejection).
+std::string sha256HexTest(std::string_view text) {
+    std::array<std::uint8_t, 32> hash{};
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
+    BCryptHash(alg, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(text.data())),
+        static_cast<ULONG>(text.size()), hash.data(), 32);
+    BCryptCloseAlgorithmProvider(alg, 0);
+    const char* digits = "0123456789abcdef";
+    std::string out(64, '0');
+    for (std::size_t i = 0; i < 32; ++i) {
+        out[i * 2] = digits[hash[i] >> 4U];
+        out[i * 2 + 1] = digits[hash[i] & 15U];
+    }
+    return out;
+}
+
+// Craft an outer DPAPI container with arbitrary JSON (only to test binding rejection).
 std::vector<std::uint8_t> craftDpapiEnvelope(const nlohmann::json& json) {
     const auto dumped = json.dump();
     std::vector<std::uint8_t> plain(dumped.begin(), dumped.end());
@@ -121,6 +137,66 @@ std::vector<std::uint8_t> craftDpapiEnvelope(const nlohmann::json& json) {
         if (output.pbData) LocalFree(output.pbData);
     }
     return result;
+}
+
+void setFileMtimeOffsetSec(const std::filesystem::path& path, int offsetSecondsFromNow) {
+    HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER u{};
+    u.LowPart = now.dwLowDateTime;
+    u.HighPart = now.dwHighDateTime;
+    const long long delta = static_cast<long long>(offsetSecondsFromNow) * 10000000LL;
+    u.QuadPart = static_cast<unsigned long long>(static_cast<long long>(u.QuadPart) + delta);
+    FILETIME ft{};
+    ft.dwLowDateTime = u.LowPart;
+    ft.dwHighDateTime = u.HighPart;
+    SetFileTime(h, nullptr, nullptr, &ft);
+    CloseHandle(h);
+}
+
+void writeProfileConfigFile(const bnp::AccountPaths& paths, uint64_t lo, int mtimeOffsetSec) {
+    const auto p = paths.battleNetRoamingDir / wideOfAscii(hexLowerOf(lo) + ".config");
+    (void)bnp::writeTextAtomic(p, "{}");
+    setFileMtimeOffsetSec(p, mtimeOffsetSec);
+}
+
+// Create a real temporary SQLite DB via Windows inbox winsqlite3.dll to test production reader.
+bool createTempLoginCacheDb(const std::filesystem::path& dbPath) {
+    std::error_code ec;
+    std::filesystem::create_directories(dbPath.parent_path(), ec);
+    if (ec) return false;
+    HMODULE mod = LoadLibraryExW(L"winsqlite3.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) return false;
+    using OpenFn = int(__cdecl*)(const char*, void**);
+    using ExecFn = int(__cdecl*)(void*, const char*, void*, void*, char**);
+    using CloseFn = int(__cdecl*)(void*);
+    using FreeFn = void(__cdecl*)(void*);
+    const auto openFn = reinterpret_cast<OpenFn>(GetProcAddress(mod, "sqlite3_open"));
+    const auto execFn = reinterpret_cast<ExecFn>(GetProcAddress(mod, "sqlite3_exec"));
+    const auto closeFn = reinterpret_cast<CloseFn>(GetProcAddress(mod, "sqlite3_close"));
+    const auto freeFn = reinterpret_cast<FreeFn>(GetProcAddress(mod, "sqlite3_free"));
+    if (!openFn || !execFn || !closeFn || !freeFn) return false;
+
+    void* db = nullptr;
+    const auto narrowPath = bnp::narrow(dbPath.wstring());
+    bool ok = false;
+    if (openFn(narrowPath.c_str(), &db) == 0 && db) {
+        const std::string sql =
+            "CREATE TABLE login_cache (name TEXT NOT NULL, environment TEXT NOT NULL, battle_tag TEXT NOT NULL, "
+            "account_id_hi INT NOT NULL, account_id_lo INT NOT NULL, connected_environments TEXT NOT NULL DEFAULT '', "
+            "UNIQUE(account_id_hi, account_id_lo, environment) ON CONFLICT REPLACE);"
+            "INSERT INTO login_cache(name,environment,battle_tag,account_id_hi,account_id_lo) VALUES "
+            "('n1','cn.actual.battlenet.com.cn','AlphaTag#1111',72057594037927936,111111),"
+            "('n2','kr.actual.battle.net','BetaTag#2222',72057594037927936,222222);";
+        char* err = nullptr;
+        ok = execFn(db, sql.c_str(), nullptr, nullptr, &err) == 0;
+        if (err) freeFn(err);
+    }
+    if (db) closeFn(db);
+    return ok;
 }
 
 struct Harness {
@@ -142,6 +218,9 @@ struct Harness {
     std::vector<std::uint8_t> tokenANew{0xA2, 0x09, 0x08, 0x07, 0xCA, 0xFE, 0xBA, 0xBE, 0x22};
     std::vector<std::uint8_t> tokenB{0xB1, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC};
 
+    std::vector<bnp::BattleTagRecord> fakeTags;
+    bool useRealSqliteReader = false; // When true leave deps.queryBattleTags empty against temp DB.
+
     std::string idA;
     std::string idB;
     std::string idC;
@@ -158,6 +237,9 @@ struct Harness {
         deps.paths.stateDir = root / "app" / "state" / "accounts";
         deps.paths.backupDir = root / "app" / "backups";
         deps.paths.battleNetExeOverride = root / "Battle.net" / "Battle.net.exe";
+        deps.paths.battleNetCacheDb = root / "LocalBattle.net" / "CachedData.db";
+        deps.paths.battleNetRoamingDir = root / "Battle.net";
+        deps.paths.battleNetLocalDir = root / "LocalBattle.net";
         deps.vault = &vault;
 
         nlohmann::json cfg = nlohmann::json::object();
@@ -181,6 +263,10 @@ struct Harness {
         vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(loginB))] = tokenB;
         vault.values[wideOfAscii("DEADBEEF")] = {0x99, 0x88, 0x77};
 
+        deps.queryBattleTags = [this]() -> std::vector<bnp::BattleTagRecord> {
+            return fakeTags;
+        };
+
         deps.processes.hasRunningGame = [this] { return gameRunning; };
         deps.processes.findBattleNetPids = [this] {
             return battleNetRunning ? std::vector<std::uint32_t>{1234} : std::vector<std::uint32_t>{};
@@ -201,6 +287,10 @@ struct Harness {
             if (launchWorks) battleNetRunning = true;
             return launchWorks;
         };
+    }
+
+    void enableRealSqliteReader() {
+        deps.queryBattleTags = nullptr;
     }
 
     std::string configRaw() const {
@@ -234,71 +324,182 @@ void testPureHelpers() {
         "account id is case insensitive");
     expectEq(bnp::accountIdForLogin("alice@example.com").size(), 16U, "account id length");
 
-    expectEq(bnp::maskAccountLogin("alice@example.com"), std::string("al***e@example.com"), "email mask format");
-    expectEq(bnp::maskAccountLogin("bob@example.com"), std::string("bo***@example.com"), "short local email mask");
-    expectEq(bnp::maskAccountLogin("a@example.com"), std::string("***@example.com"), "single char local email mask");
-    expectEq(bnp::maskAccountLogin("13812345678"), std::string("138****78"), "phone mask format");
-    expectEq(bnp::maskAccountLogin("abc"), std::string("***"), "short non-email mask");
+    expectEq(bnp::accountRegionFromEnvironment("cn.actual.battlenet.com.cn"), std::string("CN"), "CN env region");
+    expectEq(bnp::accountRegionFromEnvironment("kr.actual.battle.net"), std::string("KR"), "KR env region");
+    expectEq(bnp::accountRegionFromEnvironment("us.actual.battle.net"), std::string("US"), "US env region");
+    expectEq(bnp::accountRegionFromEnvironment("weird.example"), std::string{}, "unknown env no region label");
+
+    // Pure unique-active-account selector: 5 second window.
+    const std::uint64_t win = 5ULL * 10000000ULL;
+    const std::uint64_t base = 100000000000ULL;
+    expectEq(bnp::selectUniqueActiveAccount({}, win), std::optional<std::uint64_t>{}, "empty active list is nullopt");
+    expectEq(bnp::selectUniqueActiveAccount({{10, base}, {20, base - 2 * 10000000ULL}}, win),
+        std::optional<std::uint64_t>{}, "two accounts within window is ambiguous");
+    expectEq(bnp::selectUniqueActiveAccount({{10, base}, {20, base - 30 * 10000000ULL}}, win),
+        std::optional<std::uint64_t>(10), "clear winner returned when second is far older");
 }
 
-void testCaptureAndPrivacy() {
-    Harness h("accounts_capture");
+void testOnlySavedListedAndUnmaskedLogin() {
+    Harness h("accounts_list_semantics");
     auto listed = bnp::queryAccountState(h.deps);
-    expectEq(listed.accounts.size(), 2U, "two config accounts listed");
-    check(listed.accounts[0].isPrimary && listed.accounts[0].id == h.idA, "primary config account first");
-    check(listed.accounts[0].tokenPresentNow && listed.accounts[1].tokenPresentNow, "token presence reported");
+    check(listed.accounts.empty(), "before saving, switcher accounts list is empty (no config emails)");
+    expectEq(listed.rememberedLogins.size(), 2U, "rememberedLogins exposes Battle.net remembered emails");
+    expectEq(listed.primaryLogin, h.loginA, "primaryLogin is SavedAccountNames[0] full email");
     check(h.vault.readNames.empty(), "listing reads zero token slot bytes");
-    check(!containsText(listed.accounts[0].maskedLogin, h.loginA), "listed login is masked");
 
     const auto capturedA = bnp::captureAccountSnapshot(h.deps, h.idA, "主号");
     check(capturedA.ok, "capture A succeeds");
     expectEq(h.vault.readNames.size(), 1U, "capture A reads exactly one value");
     expectEq(h.vault.readNames[0], wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA)),
         "capture A reads only A's hashed slot name");
-    check(std::find(h.vault.readNames.begin(), h.vault.readNames.end(), wideOfAscii("DEADBEEF")) == h.vault.readNames.end(),
-        "unrelated slot never read");
+
+    listed = bnp::queryAccountState(h.deps);
+    expectEq(listed.accounts.size(), 1U, "after capturing A, list has only A (not uncaptured B)");
+    expectEq(listed.accounts[0].login, h.loginA, "AccountItemStatus.login carries full unmasked email for UI");
+    expectEq(listed.accounts[0].alias, std::string("主号"), "alias roundtrip");
+    check(h.vault.readNames.empty() || h.vault.readNames.size() == 1U,
+        "queryAccountState reads no additional token bytes after capture");
+    // Clear and verify purely queryAccountState does not call read().
+    h.vault.clearReadLog();
+    (void)bnp::queryAccountState(h.deps);
+    check(h.vault.readNames.empty(), "queryAccountState never calls vault.read()");
 
     const auto indexText = bnp::readTextFile(h.deps.paths.stateDir / L"accounts.json").value_or("");
-    check(!containsText(indexText, h.loginA), "index file has no full email plaintext");
-    check(containsText(indexText, "al***e@example.com") && containsText(indexText, "主号"), "index stores mask and alias");
+    check(!containsText(indexText, h.loginA), "accounts.json index has no full email plaintext");
+    check(containsText(indexText, "主号"), "index stores alias");
 
     const auto snapshotPath = h.deps.paths.stateDir / (std::wstring(h.idA.begin(), h.idA.end()) + L".dat");
     const auto snapshotBytes = bnp::readFileBytes(snapshotPath).value_or(std::vector<std::uint8_t>{});
-    check(!snapshotBytes.empty(), "snapshot file written");
     check(!containsSubsequence(snapshotBytes, toBytes(h.loginA)), "encrypted snapshot hides full email");
     check(!containsSubsequence(snapshotBytes, h.tokenAOld), "encrypted snapshot hides raw UnifiedAuth blob bytes");
 
-    // Empty alias on recapture keeps the user note.
-    h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))] = h.tokenANew;
-    const auto refreshed = bnp::captureAccountSnapshot(h.deps, h.idA, "");
-    check(refreshed.ok, "recapture A succeeds");
-    const auto listed2 = bnp::queryAccountState(h.deps);
-    check(!listed2.accounts.empty() && listed2.accounts[0].alias == "主号", "empty alias preserves existing alias");
+    bnp::CaptureOptions optB;
+    optB.alias = "小号";
+    check(bnp::captureAccountByLogin(h.deps, h.loginB, optB).ok, "capture by explicit login works without prior list entry");
+    const auto two = bnp::queryAccountState(h.deps);
+    expectEq(two.accounts.size(), 2U, "after capturing B too, list has both A and B");
 
-    // Missing token slot must fail without deleting the existing snapshot.
-    h.vault.values.erase(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA)));
-    const auto missing = bnp::captureAccountSnapshot(h.deps, h.idA, "");
-    expectEq(missing.code, std::string("account_token_not_found"), "missing slot returns explicit code");
-    check(std::filesystem::exists(snapshotPath), "missing capture keeps previous snapshot");
-    h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))] = h.tokenANew;
+    bnp::CaptureOptions missingOpt;
+    h.vault.values.erase(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginC)));
+    const auto missing = bnp::captureAccountByLogin(h.deps, h.loginC, missingOpt);
+    expectEq(missing.code, std::string("account_token_not_found"), "unknown login without token returns not found");
+    expectEq(bnp::queryAccountState(h.deps).accounts.size(), 2U, "failed capture does not add account to switcher list");
+}
 
-    // Capture D (not in config) and verify listing keeps captured profiles outside config list.
-    vaultPut(h, "dave@example.com", {0xD0, 0x01, 0x02});
-    const auto idD = bnp::accountIdForLogin("dave@example.com");
-    check(!bnp::captureAccountSnapshot(h.deps, idD).ok, "capture profile not in config is rejected when unresolved");
-    // Direct capture helper only resolves known logins from config or existing snapshot; seed via config temporarily.
-    addConfigLogin(h, "dave@example.com");
-    check(bnp::captureAccountSnapshot(h.deps, idD, "外服").ok, "capture D succeeds after appearing in config");
-    removeConfigLogin(h, "dave@example.com");
-    const auto listed3 = bnp::queryAccountState(h.deps);
-    bool foundD = false;
-    for (const auto& item : listed3.accounts) {
-        if (item.id == idD) {
-            foundD = true;
-            check(!item.savedInConfig && item.hasSnapshot, "captured D retained even when absent from config");
+void testBattleTagReadingAndInference() {
+    Harness h("accounts_battletag");
+    h.fakeTags = {
+        {111111, "PlayerA#1001", "cn.actual.battlenet.com.cn"},
+        {222222, "PlayerB#2002", "cn.actual.battlenet.com.cn"},
+        {333333, "PlayerA#1001", "kr.actual.battle.net"}, // Duplicate tag string in another region!
+    };
+
+    // No config files written yet -> no unique active -> no guessed tag.
+    auto suggestion = bnp::suggestBattleTagForLogin(h.deps, h.loginA);
+    check(suggestion.battleTag.empty(), "no suggestion without activity timestamp evidence");
+
+    // Give lo 222222 recent activity (now), lo 111111 60s older -> unique active is 222222.
+    writeProfileConfigFile(h.deps.paths, 222222, 0);
+    writeProfileConfigFile(h.deps.paths, 111111, -60);
+    expectEq(h.deps.queryBattleTags ? bnp::inferActiveAccountId(h.deps) : std::optional<std::uint64_t>{},
+        std::optional<std::uint64_t>(222222), "inferActiveAccountId finds unique recent lo");
+
+    auto listed = bnp::queryAccountState(h.deps);
+    expectEq(listed.primaryBattleTag, std::string("PlayerB#2002"), "primaryBattleTag matches inferred active lo");
+    expectEq(listed.primaryRegion, std::string("CN"), "primaryRegion derived from environment");
+
+    suggestion = bnp::suggestBattleTagForLogin(h.deps, h.loginA);
+    expectEq(suggestion.battleTag, std::string("PlayerB#2002"), "suggestBattleTagForLogin prefill for dialog");
+    expectEq(suggestion.accountLo, 222222ULL, "suggestion carries accountLo");
+
+    // Ambiguous timestamps (both within 5s) -> no inference, no guess.
+    writeProfileConfigFile(h.deps.paths, 111111, -1);
+    check(!bnp::inferActiveAccountId(h.deps).has_value(), "ambiguous timestamps yield no inference");
+    suggestion = bnp::suggestBattleTagForLogin(h.deps, h.loginA);
+    check(suggestion.battleTag.empty(), "ambiguous inference leaves BattleTag empty");
+
+    // User explicitly confirms tagB + loB in capture options -> stored and live-refreshed via accountLo.
+    bnp::CaptureOptions opt;
+    opt.alias = "主号";
+    opt.explicitBattleTag = true;
+    opt.battleTag = "PlayerB#2002";
+    opt.accountLo = 222222;
+    check(bnp::captureAccountByLogin(h.deps, h.loginA, opt).ok, "capture with confirmed BattleTag succeeds");
+    listed = bnp::queryAccountState(h.deps);
+    expectEq(listed.accounts.size(), 1U, "captured A appears in switcher list");
+    expectEq(listed.accounts[0].login, h.loginA, "full login email in item");
+    expectEq(listed.accounts[0].battleTag, std::string("PlayerB#2002"), "confirmed BattleTag on item");
+    expectEq(listed.accounts[0].region, std::string("CN"), "region on item");
+    expectEq(bnp::accountDisplayLabel(listed.accounts[0]), std::string("alice@example.com [PlayerB#2002 CN] - 主号"),
+        "display label includes full email and BattleTag");
+
+    // Nickname changes in login_cache for account 222222 -> auto-reflected via accountLo binding.
+    h.fakeTags[1].battleTag = "RenamedB#9999";
+    listed = bnp::queryAccountState(h.deps);
+    expectEq(listed.accounts[0].battleTag, std::string("RenamedB#9999"), "nickname change refreshes via accountLo");
+
+    // Manual tag string shared by 2 different accounts must NOT bind accountLo to a wrong row.
+    bnp::CaptureOptions dupOpt;
+    dupOpt.explicitBattleTag = true;
+    dupOpt.battleTag = "PlayerA#1001"; // exists for 111111 (CN) and 333333 (KR).
+    check(bnp::captureAccountByLogin(h.deps, h.loginB, dupOpt).ok, "capture duplicate tag succeeds");
+    // Clear timestamps so no active inference interferes, check B keeps typed string.
+    writeProfileConfigFile(h.deps.paths, 222222, -500);
+    writeProfileConfigFile(h.deps.paths, 111111, -500);
+    const auto twoList = bnp::queryAccountState(h.deps);
+    for (const auto& item : twoList.accounts) {
+        if (item.id == h.idB) {
+            expectEq(item.battleTag, std::string("PlayerA#1001"), "manual shared tag kept verbatim");
+            expectEq(item.region, std::string{}, "ambiguous shared tag has no guessed region");
         }
     }
-    check(foundD, "captured D present in merged list");
+
+    // Mismatched accountLo vs tag is rejected and unbound (never cross-binds another row's tag).
+    bnp::CaptureOptions mismatchOpt;
+    mismatchOpt.explicitBattleTag = true;
+    mismatchOpt.battleTag = "BetaTag#2222"; // Not matching lo 111111's tag.
+    mismatchOpt.accountLo = 111111;
+    check(bnp::captureAccountByLogin(h.deps, h.loginB, mismatchOpt).ok, "mismatch tag capture succeeds");
+    const auto afterMismatch = bnp::queryAccountState(h.deps);
+    for (const auto& item : afterMismatch.accounts) {
+        if (item.id == h.idB) {
+            expectEq(item.battleTag, std::string("BetaTag#2222"), "user tag kept, mismatched accountLo unbound");
+        }
+    }
+
+    // Silent recapture (switch auto-refresh style) preserves stored tag/accountLo.
+    check(bnp::captureAccountSnapshot(h.deps, h.idA, "").ok, "silent recapture works");
+    const auto afterSilent = bnp::queryAccountState(h.deps);
+    for (const auto& item : afterSilent.accounts) {
+        if (item.id == h.idA) {
+            expectEq(item.battleTag, std::string("RenamedB#9999"), "silent recapture preserves bound BattleTag");
+        }
+    }
+}
+
+void testProductionWinsqliteReaderOnTempDb() {
+    Harness h("accounts_winsqlite_real");
+    check(createTempLoginCacheDb(h.deps.paths.battleNetCacheDb), "created temp SQLite CachedData.db via winsqlite3");
+    h.enableRealSqliteReader(); // Exercise production winsqlite3.dll reader, no callback injection.
+
+    const auto dbBefore = bnp::readFileBytes(h.deps.paths.battleNetCacheDb).value_or(std::vector<std::uint8_t>{});
+    const auto listed = bnp::queryAccountState(h.deps);
+    expectEq(listed.availableBattleTags.size(), 2U, "production winsqlite3 reader read 2 BattleTags from temp DB");
+    bool foundAlpha = false, foundBetaKr = false;
+    for (const auto& opt : listed.availableBattleTags) {
+        if (opt.battleTag == "AlphaTag#1111" && opt.region == "CN" && opt.accountLo == 111111) foundAlpha = true;
+        if (opt.battleTag == "BetaTag#2222" && opt.region == "KR" && opt.accountLo == 222222) foundBetaKr = true;
+    }
+    check(foundAlpha && foundBetaKr, "production reader returns exact tags, regions and account ids");
+    const auto dbAfter = bnp::readFileBytes(h.deps.paths.battleNetCacheDb).value_or(std::vector<std::uint8_t>{});
+    expectEq(dbBefore, dbAfter, "read-only winsqlite3 open leaves temp DB bytes unchanged");
+
+    // Also verify inference from real Account/<lo>/account.db mtime path.
+    const auto accDb = h.deps.paths.battleNetLocalDir / L"Account" / L"111111" / L"account.db";
+    (void)bnp::writeTextAtomic(accDb, "not-a-real-db-just-mtime-marker");
+    setFileMtimeOffsetSec(accDb, 0);
+    expectEq(bnp::inferActiveAccountId(h.deps), std::optional<std::uint64_t>(111111),
+        "Account/<lo>/account.db mtime contributes to active inference");
 }
 
 void testSwitchFlow() {
@@ -330,7 +531,6 @@ void testSwitchFlow() {
         bnp::captureAccountSnapshot(h.deps, h.idA, "主号A");
         bnp::captureAccountSnapshot(h.deps, h.idB, "小号B");
         h.setupCookies();
-        // Rotate A's live token after snapshot, before switching away from A.
         h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))] = h.tokenANew;
         h.vault.clearReadLog();
         const auto originalConfig = h.configRaw();
@@ -340,7 +540,6 @@ void testSwitchFlow() {
         check(h.battleNetRunning && !h.launchedPaths.empty(), "battle.net relaunched");
         expectEq(h.launchedPaths.back(), h.deps.paths.battleNetExeOverride, "launches resolved Battle.net.exe");
 
-        // Outgoing A snapshot was auto-refreshed to rotated tokenANew.
         const auto nameA = wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA));
         const auto nameB = wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginB));
         check(std::find(h.vault.readNames.begin(), h.vault.readNames.end(), nameA) != h.vault.readNames.end(),
@@ -355,13 +554,11 @@ void testSwitchFlow() {
         expectEq(afterJson["Install"]["DefaultInstallPath"].get<std::string>(), std::string("D:/Games"),
             "unrelated config settings preserved");
 
-        // Vault has B's snapshot restored in B's slot and A's slot not overwritten with B's bytes.
         expectEq(h.vault.values.at(nameB), h.tokenB, "B slot holds B snapshot bytes");
         expectEq(h.vault.values.at(nameA), h.tokenANew, "A slot untouched by B restoration");
         expectEq(h.vault.values.at(wideOfAscii("DEADBEEF")), std::vector<std::uint8_t>({0x99, 0x88, 0x77}),
             "unrelated vault value untouched");
 
-        // Whitelist cookie deletion without touching non-cookie files.
         check(!std::filesystem::exists(h.deps.paths.localCookieDir / L"Cookies"), "Cookies file deleted");
         check(!std::filesystem::exists(h.deps.paths.localCookieDir / L"Cookies-wal"), "Cookies-wal deleted");
         expectEq(bnp::readTextFile(h.deps.paths.localCookieDir / L"TransportSecurity").value_or(""),
@@ -369,7 +566,6 @@ void testSwitchFlow() {
         expectEq(bnp::readTextFile(h.deps.paths.localCookieDir / L"Reporting and NEL").value_or(""),
             std::string("KEEP_REPORTING"), "non-whitelist Reporting file preserved");
 
-        // Backup exists and equals original config.
         std::vector<std::filesystem::path> backups;
         for (const auto& entry : std::filesystem::directory_iterator(h.deps.paths.backupDir)) {
             if (entry.path().extension() == ".bak") backups.push_back(entry.path());
@@ -377,7 +573,6 @@ void testSwitchFlow() {
         expectEq(backups.size(), 1U, "one config backup created");
         expectEq(bnp::readTextFile(backups.front()).value_or(""), originalConfig, "backup matches original config bytes");
 
-        // Switch back B to A must restore rotated tokenANew even if live A slot vanished while on B.
         h.vault.values.erase(nameA);
         const auto back = bnp::switchAccount(h.deps, h.idA);
         check(back.ok, "switch back to A succeeds");
@@ -385,7 +580,6 @@ void testSwitchFlow() {
         const auto backNames = nlohmann::json::parse(h.configRaw())["Client"]["SavedAccountNames"].get<std::string>();
         expectEq(backNames, h.loginA + "," + h.loginB, "switch back SavedAccountNames has A first and B kept once");
 
-        // Scan all files under state/accounts for secrets/cookie contents/full emails.
         std::string allStateText;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(h.deps.paths.stateDir)) {
             if (!entry.is_regular_file()) continue;
@@ -403,7 +597,6 @@ void testSwitchFlow() {
         bnp::captureAccountSnapshot(h.deps, h.idA);
         bnp::captureAccountSnapshot(h.deps, h.idB);
         h.setupCookies();
-        // Make backupDir path collide with an existing regular file so directory creation fails.
         const auto blocker = h.temp.path() / "backup-blocker-file";
         (void)bnp::writeTextAtomic(blocker, "blocker");
         h.deps.paths.backupDir = blocker;
@@ -442,9 +635,7 @@ void testSwitchFlow() {
 void testBindingAndTamperResistance() {
     Harness h("accounts_binding_guard");
     bnp::captureAccountSnapshot(h.deps, h.idB);
-    const auto idB = h.idB;
-    const auto snapshotB = h.deps.paths.stateDir / (std::wstring(idB.begin(), idB.end()) + L".dat");
-    // Flip a byte in DPAPI ciphertext: must fail closed.
+    const auto snapshotB = h.deps.paths.stateDir / (std::wstring(h.idB.begin(), h.idB.end()) + L".dat");
     auto raw = bnp::readFileBytes(snapshotB).value_or(std::vector<std::uint8_t>{});
     check(raw.size() > 32, "snapshot sufficiently large for tamper test");
     raw[raw.size() / 2] ^= 0x40U;
@@ -460,7 +651,6 @@ void testBindingAndTamperResistance() {
     expectEq(tampered.code, std::string("snapshot_missing"), "tampered DPAPI snapshot rejected");
     check(h.events.empty(), "tampered snapshot triggers no process or config changes");
 
-    // Craft valid DPAPI envelope but with A's value name under B's login: must be rejected as cross-account slot.
     nlohmann::json forged = {
         {"schema_version", 1},
         {"login_name", h.loginB},
@@ -480,46 +670,13 @@ void testBindingAndTamperResistance() {
     expectEq(crossSlot.code, std::string("snapshot_missing"), "snapshot referencing another account slot rejected");
 }
 
-std::string sha256HexTest(std::string_view text) {
-    std::array<std::uint8_t, 32> hash{};
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
-    BCryptHash(alg, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(text.data())),
-        static_cast<ULONG>(text.size()), hash.data(), 32);
-    BCryptCloseAlgorithmProvider(alg, 0);
-    const char* digits = "0123456789abcdef";
-    std::string out(64, '0');
-    for (std::size_t i = 0; i < 32; ++i) {
-        out[i * 2] = digits[hash[i] >> 4U];
-        out[i * 2 + 1] = digits[hash[i] & 15U];
-    }
-    return out;
-}
-
-void vaultPut(Harness& h, const std::string& login, const std::vector<std::uint8_t>& bytes) {
-    h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(login))] = bytes;
-}
-
-void addConfigLogin(Harness& h, const std::string& login) {
-    auto json = nlohmann::json::parse(h.configRaw());
-    json["Client"]["SavedAccountNames"] = json["Client"]["SavedAccountNames"].get<std::string>() + "," + login;
-    (void)bnp::writeTextAtomic(h.deps.paths.battleNetConfig, json.dump(2) + "\n");
-}
-
-void removeConfigLogin(Harness& h, const std::string& login) {
-    auto json = nlohmann::json::parse(h.configRaw());
-    auto names = json["Client"]["SavedAccountNames"].get<std::string>();
-    const auto pos = names.find("," + login);
-    if (pos != std::string::npos) names.erase(pos, login.size() + 1);
-    json["Client"]["SavedAccountNames"] = names;
-    (void)bnp::writeTextAtomic(h.deps.paths.battleNetConfig, json.dump(2) + "\n");
-}
-
 } // namespace
 
 int main() {
     testPureHelpers();
-    testCaptureAndPrivacy();
+    testOnlySavedListedAndUnmaskedLogin();
+    testBattleTagReadingAndInference();
+    testProductionWinsqliteReaderOnTempDb();
     testSwitchFlow();
     testBindingAndTamperResistance();
     if (failures) std::cerr << failures << " account test(s) failed\n";

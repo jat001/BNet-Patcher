@@ -186,7 +186,9 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
   - 只使用战网本地已有的登录令牌密文槽位，不读取、不拦截、不保存密码；未收录有效快照的账号不做一键切换。
   - 有 WoW 游戏进程运行时必须拒绝切换；切换前对正在使用的原账号尽力自动刷新其凭据快照，备份并校验 `Battle.net.config` 成功后才写入；写失败恢复原配置并尽量恢复原战网进程。
   - 收录凭据由用户在战网正常登录后主动确认归属并触发“保存当前登录账号”（默认取 `Client.SavedAccountNames` 首位或用户在确认框中指定），不在后台静默猜测账号归属；快照槽位值名必须与该账号登录名哈希严格匹配，防止串号。
-  - 快照存放于 EXE 所在目录 `state/accounts/`：`<profileId>.dat` 外层用当前用户 DPAPI 信封（`CRYPTPROTECT_UI_FORBIDDEN`）加密保存完整登录名与对应的 `UnifiedAuth` 密文槽位，`accounts.json` 索引只存 `profileId`（登录名哈希前缀）、脱敏邮箱、用户备注、值名和更新时间；`Battle.net.config` 备份放 `backups/`。
+  - 界面与列表范围（2026-12-29 用户二次确认）：界面显示**完整邮箱（不脱敏）**与可识别的 BattleTag/区域；主切换列表（状态窗口下拉与托盘子菜单）**只列出已保存凭据快照的账号**，不把 `SavedAccountNames` 中未保存凭据的邮箱混入列表。`Client.SavedAccountNames` 仅用于卡片只读“战网当前”提示和保存弹窗的候选邮箱列表（支持手动输入完整邮箱）。凭据槽位始终按用户确认的邮箱哈希定位，昵称标签选错只影响显示不影响凭据归属。
+  - BattleTag 只读来源：允许用 Windows 10+ 系统自带 `winsqlite3.dll`（`LoadLibraryExW` + `LOAD_LIBRARY_SEARCH_SYSTEM32`）以 `SQLITE_OPEN_READONLY` 打开 `%LOCALAPPDATA%\Battle.net\CachedData.db`，**只查询 `login_cache` 表的 `account_id_lo`、`battle_tag`、`environment` 三列**（不读其他表、不写库、不改文件内容/时间戳）；并按 `<hex(lo)>.config` 与 `Account/<lo>/account.db` 修改时间做唯一最近活跃推断用于预填，弹窗由用户核对确认。绝不读取/解密 `EncryptionKey`、`account.db` 或 `UnifiedAuth` 内容。
+  - 快照存放于 EXE 所在目录 `state/accounts/`：`<profileId>.dat` 外层用当前用户 DPAPI 信封（`CRYPTPROTECT_UI_FORBIDDEN`）加密保存完整登录名、昵称标签与对应的 `UnifiedAuth` 密文槽位；`accounts.json` 明文索引只存 `profileId`（登录名哈希前缀）、用户备注、值名、`has_snapshot` 和更新时间（**不存完整邮箱明文**），UI 从解密快照的内存视图获取完整邮箱；`Battle.net.config` 备份放 `backups/`。
   - 日志只记录 `profile_id`、结果码、计数等脱敏字段，不记录完整邮箱、备注原文、令牌字节、Cookie 或配置备份内容。
 - 状态窗口为 WinUI 3 `Window`（`ui/MainWindow.xaml`），窗口更新通过 UI 线程 `DispatcherTimer` 读取 `Controller::snapshot()`，Controller 工作线程不得直接操作 XAML 控件。
 - 托盘隐藏消息窗口必须是隐藏普通顶层窗口（`WS_EX_TOOLWINDOW`、无 `WS_VISIBLE`、父窗口 `nullptr`），**不要改回 `HWND_MESSAGE`**：WinUI 消息泵不会把 `PostMessage` 投递的托盘回调和菜单命令分发给消息专用窗口（已实测验证）。

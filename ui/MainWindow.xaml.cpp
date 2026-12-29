@@ -302,19 +302,19 @@ namespace winrt::BNetPatcher::implementation
             return host;
         }
 
-        std::wstring accountLabelBase(bnp::AccountItemStatus const& item)
+        std::wstring accountListLabel(bnp::AccountItemStatus const& item)
         {
-            return item.alias.empty()
-                ? bnp::widen(item.maskedLogin)
-                : bnp::widen(item.alias) + L" (" + bnp::widen(item.maskedLogin) + L")";
+            std::wstring text = bnp::widen(bnp::accountDisplayLabel(item));
+            if (item.isPrimary) text += L"（当前）";
+            return text;
         }
 
-        std::wstring accountComboLabel(bnp::AccountItemStatus const& item)
+        std::string trimText(std::string_view value)
         {
-            std::wstring text = accountLabelBase(item);
-            text += item.hasSnapshot ? L"  [已收录]" : L"  [未收录]";
-            if (!item.savedInConfig) text += L"（战网列表外）";
-            return text;
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string_view::npos) return {};
+            const auto last = value.find_last_not_of(" \t\r\n");
+            return std::string(value.substr(first, last - first + 1));
         }
 
         std::string tagToAccountId(winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem const& item)
@@ -570,10 +570,12 @@ namespace winrt::BNetPatcher::implementation
         }
         for (const auto& item : snap.accounts.accounts)
         {
-            sig << L'@' << bnp::widen(item.id) << L',' << bnp::widen(item.alias) << L',' << bnp::widen(item.maskedLogin)
-                << item.hasSnapshot << item.savedInConfig << item.isPrimary << item.tokenPresentNow
-                << bnp::widen(item.updatedAt);
+            sig << L'@' << bnp::widen(item.id) << L',' << bnp::widen(item.alias) << L',' << bnp::widen(item.login)
+                << bnp::widen(item.battleTag) << bnp::widen(item.region)
+                << item.hasSnapshot << item.isPrimary << item.tokenPresentNow << bnp::widen(item.updatedAt);
         }
+        sig << L'#' << bnp::widen(snap.accounts.primaryLogin) << bnp::widen(snap.accounts.primaryBattleTag)
+            << bnp::widen(snap.accounts.primaryRegion);
         sig << L'~' << snap.accounts.busy << bnp::widen(snap.accounts.statusText)
             << bnp::widen(snap.accounts.lastResultKind) << L'!' << bnp::widen(selectedAccountId());
         const auto signature = sig.str();
@@ -804,9 +806,10 @@ namespace winrt::BNetPatcher::implementation
         std::wostringstream listSig;
         for (const auto& item : acc.accounts)
         {
-            listSig << bnp::widen(item.id) << L',' << bnp::widen(item.alias) << L',' << bnp::widen(item.maskedLogin)
-                << item.hasSnapshot << item.savedInConfig << item.tokenPresentNow << L';';
+            listSig << bnp::widen(item.id) << L',' << bnp::widen(item.login) << L',' << bnp::widen(item.alias)
+                << bnp::widen(item.battleTag) << bnp::widen(item.region) << item.isPrimary << L';';
         }
+        AccountComboBox().PlaceholderText(acc.accounts.empty() ? L"尚未保存可切换账号" : L"选择已保存的账号进行切换");
         if (listSig.str() != lastAccountListSignature_)
         {
             lastAccountListSignature_ = listSig.str();
@@ -818,10 +821,10 @@ namespace winrt::BNetPatcher::implementation
             for (const auto& item : acc.accounts)
             {
                 ComboBoxItem option;
-                option.Content(winrt::box_value(winrt::hstring(accountComboLabel(item))));
+                option.Content(winrt::box_value(winrt::hstring(accountListLabel(item))));
                 option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
                 option.MinHeight(30);
-                AutomationProperties::SetName(option, winrt::hstring(accountLabelBase(item)));
+                AutomationProperties::SetName(option, winrt::hstring(bnp::widen(item.login)));
                 items.Append(option);
                 if (item.id == desiredId) selectIndex = index;
                 ++index;
@@ -833,26 +836,23 @@ namespace winrt::BNetPatcher::implementation
 
         const auto currentSelectedId = selectedAccountId();
         const bnp::AccountItemStatus* selectedItem = nullptr;
-        const bnp::AccountItemStatus* primaryItem = nullptr;
         for (const auto& item : acc.accounts)
         {
             if (item.id == currentSelectedId) selectedItem = &item;
-            if (item.isPrimary && !primaryItem) primaryItem = &item;
         }
 
-        if (primaryItem)
+        if (!acc.primaryLogin.empty())
         {
-            const std::wstring primaryText = L"当前默认：" + (primaryItem->alias.empty()
-                ? bnp::widen(primaryItem->maskedLogin) : bnp::widen(primaryItem->alias));
+            std::wstring primaryText = L"战网当前：" + bnp::widen(acc.primaryLogin);
+            if (!acc.primaryBattleTag.empty()) primaryText += L"（" + bnp::widen(acc.primaryBattleTag) + L"）";
             AccountPrimaryText().Text(primaryText);
-            std::wstring tip = bnp::widen(primaryItem->maskedLogin);
-            tip += primaryItem->hasSnapshot ? L"（已收录凭据）" : L"（未收录凭据）";
-            setTooltip(AccountPrimaryText(), tip);
+            setTooltip(AccountPrimaryText(), primaryText +
+                L"\n（来自战网配置文件的当前默认登录邮箱，仅作只读参考，不代表已保存凭据。下方列表只显示已保存的账号。）");
         }
         else
         {
-            AccountPrimaryText().Text(L"当前默认：无记录");
-            setTooltip(AccountPrimaryText(), L"");
+            AccountPrimaryText().Text(L"战网当前：未检测到");
+            setTooltip(AccountPrimaryText(), L"未在战网配置中检测到已记住的登录邮箱。");
         }
 
         AccountSwitchButton().IsEnabled(!acc.busy && selectedItem && selectedItem->hasSnapshot);
@@ -886,7 +886,7 @@ namespace winrt::BNetPatcher::implementation
                 L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
             return;
         }
-        const std::wstring label = it->alias.empty() ? bnp::widen(it->maskedLogin) : bnp::widen(it->alias);
+        const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
         const std::wstring prompt = L"确定切换到战网账号：" + label + L" ？\n\n"
             L"将关闭并重启战网客户端并登录所选账号（不读取密码；有游戏运行时会自动拒绝切换）。\n是否继续？";
         if (MessageBoxW(hwnd_, prompt.c_str(), L"BNet-Patcher - 切换战网账号",
@@ -905,13 +905,19 @@ namespace winrt::BNetPatcher::implementation
                 captureDialogOp_.Status() == winrt::Windows::Foundation::AsyncStatus::Started) return;
         } catch (...) {}
 
-        const auto accounts = session_->snapshot().accounts.accounts;
-        if (accounts.empty())
-        {
-            MessageBoxW(hwnd_, L"未找到已保存的战网账号。请先在战网登录并勾选记住账号后再保存。",
-                L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONINFORMATION);
-            return;
-        }
+        const auto accState = session_->snapshot().accounts;
+        const auto savedAccounts = accState.accounts;
+
+        std::vector<std::string> candidateLogins;
+        auto addCandidate = [&candidateLogins](const std::string& login) {
+            if (bnp::canonicalAccountLogin(login).empty()) return;
+            for (const auto& existing : candidateLogins) {
+                if (bnp::canonicalAccountLogin(existing) == bnp::canonicalAccountLogin(login)) return;
+            }
+            candidateLogins.push_back(login);
+        };
+        for (const auto& login : accState.rememberedLogins) addCandidate(login);
+        for (const auto& item : savedAccounts) addCandidate(item.login);
 
         ContentDialog dialog;
         dialog.Title(winrt::box_value(L"保存当前登录账号凭据"));
@@ -927,63 +933,162 @@ namespace winrt::BNetPatcher::implementation
         } catch (...) {}
 
         StackPanel content;
-        content.Spacing(10);
-        content.MinWidth(380);
+        content.Spacing(8);
+        content.MinWidth(420);
 
         TextBlock info;
-        info.Text(L"请选择当前战网实际登录的账号进行归属。程序只保存战网本地已生成的加密登录凭据槽位（不解密、不读取密码），不会关闭战网。");
+        info.Text(L"确认当前战网已登录的邮箱与 BattleTag。点击“保存凭据”后才会加入可切换列表；程序只保存战网本地加密登录凭据槽位（不解密、不读取密码），不会关闭战网。");
         info.TextWrapping(TextWrapping::Wrap);
-        info.FontSize(13);
-        content.Children().Append(info);
+        info.FontSize(12);
+
+        TextBlock emailLabel;
+        emailLabel.Text(L"归属邮箱（可选战网已记住的邮箱，或直接输入完整邮箱）：");
+        emailLabel.FontSize(12);
 
         winrt::Microsoft::UI::Xaml::Controls::ComboBox accountPicker;
         accountPicker.MinHeight(32);
+        accountPicker.IsEditable(true);
         accountPicker.HorizontalAlignment(HorizontalAlignment::Stretch);
         AutomationProperties::SetAutomationId(accountPicker, L"AccountCaptureDialogCombo");
-
-        int preselect = -1;
-        const auto mainSelectedId = selectedAccountId();
-        for (std::size_t i = 0; i < accounts.size(); ++i)
+        for (const auto& login : candidateLogins)
         {
-            const auto& item = accounts[i];
-            std::wstring label = bnp::widen(item.maskedLogin);
-            if (!item.alias.empty()) label += L"（" + bnp::widen(item.alias) + L"）";
-            label += item.tokenPresentNow ? L"  |  当前有令牌" : L"  |  当前无令牌";
             ComboBoxItem option;
-            option.Content(winrt::box_value(winrt::hstring(label)));
-            option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
+            option.Content(winrt::box_value(winrt::hstring(bnp::widen(login))));
             accountPicker.Items().Append(option);
-            if (item.id == mainSelectedId && preselect < 0) preselect = static_cast<int>(i);
-            if (item.isPrimary && preselect < 0) preselect = static_cast<int>(i);
         }
-        if (preselect < 0) preselect = 0;
+
+        TextBlock tagLabel;
+        tagLabel.Text(L"BattleTag（已预填推断值，请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：");
+        tagLabel.FontSize(12);
+        tagLabel.TextWrapping(TextWrapping::Wrap);
+
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox tagPicker;
+        tagPicker.MinHeight(32);
+        tagPicker.IsEditable(true);
+        tagPicker.HorizontalAlignment(HorizontalAlignment::Stretch);
+        AutomationProperties::SetAutomationId(tagPicker, L"AccountCaptureTagCombo");
+        for (const auto& opt : accState.availableBattleTags)
+        {
+            ComboBoxItem option;
+            option.Content(winrt::box_value(winrt::hstring(bnp::widen(opt.battleTag))));
+            option.Tag(winrt::box_value(winrt::hstring(std::to_wstring(opt.accountLo))));
+            tagPicker.Items().Append(option);
+        }
+
+        TextBlock tagHint;
+        tagHint.FontSize(11);
+        tagHint.TextWrapping(TextWrapping::Wrap);
+        tagHint.Foreground(brush(RootGrid().ActualTheme() == ElementTheme::Dark
+            ? Color{ 200, 255, 255, 255 } : Color{ 158, 0, 0, 0 }));
+        AutomationProperties::SetAutomationId(tagHint, L"AccountCaptureTagHint");
+
+        auto updateTagHint = [tagHint, tagPicker, accState](const std::wstring& overrideRegion) mutable {
+            const std::string tag = trimText(bnp::narrow(tagPicker.Text()));
+            if (!overrideRegion.empty())
+            {
+                tagHint.Text(L"推断参考区域：" + overrideRegion + L"（昵称请以战网左上角显示为准）");
+                return;
+            }
+            if (tag.empty())
+            {
+                tagHint.Text(L"BattleTag 可留空，或从下拉选择本机战网缓存中的昵称。");
+                return;
+            }
+            std::vector<std::string> regions;
+            for (const auto& opt : accState.availableBattleTags)
+            {
+                if (opt.battleTag == tag && !opt.region.empty() &&
+                    std::find(regions.begin(), regions.end(), opt.region) == regions.end())
+                {
+                    regions.push_back(opt.region);
+                }
+            }
+            if (regions.empty())
+            {
+                tagHint.Text(L"未匹配到本机缓存昵称（将按你填写的文字保存标签）。");
+                return;
+            }
+            std::wstring text = L"本机缓存匹配区域：";
+            for (std::size_t i = 0; i < regions.size(); ++i)
+            {
+                if (i) text += L"、";
+                text += bnp::widen(regions[i]);
+            }
+            tagHint.Text(text);
+        };
 
         TextBox aliasBox;
         aliasBox.Header(winrt::box_value(L"备注（可选）"));
         aliasBox.PlaceholderText(L"如：主号、小号（仅保存在本机）");
         aliasBox.MaxLength(32);
 
-        auto aliasAt = [accounts](int index) -> std::wstring {
-            if (index < 0 || static_cast<std::size_t>(index) >= accounts.size()) return {};
-            return bnp::widen(accounts[static_cast<std::size_t>(index)].alias);
+        auto findAliasForLogin = [savedAccounts](const std::string& login) -> std::wstring {
+            const auto canonical = bnp::canonicalAccountLogin(login);
+            if (canonical.empty()) return {};
+            for (const auto& item : savedAccounts)
+            {
+                if (bnp::canonicalAccountLogin(item.login) == canonical) return bnp::widen(item.alias);
+            }
+            return {};
         };
-        aliasBox.Text(aliasAt(preselect));
-        accountPicker.SelectedIndex(preselect);
-        accountPicker.SelectionChanged([accountPicker, aliasBox, aliasAt](auto&&, auto&&) {
-            aliasBox.Text(aliasAt(accountPicker.SelectedIndex()));
+
+        accountPicker.SelectionChanged([this, accountPicker, tagPicker, aliasBox, updateTagHint, findAliasForLogin](auto&&, auto&&) mutable {
+            const std::string login = bnp::narrow(accountPicker.Text());
+            if (bnp::canonicalAccountLogin(login).empty()) return;
+            const auto suggestion = session_->suggestBattleTag(login);
+            tagPicker.Text(bnp::widen(suggestion.battleTag));
+            updateTagHint(bnp::widen(suggestion.region));
+            aliasBox.Text(findAliasForLogin(login));
         });
 
+        // Initial prefill: main selected saved account if any, otherwise Battle.net current primary login.
+        std::string initialLogin = accState.primaryLogin;
+        const auto mainSelectedId = selectedAccountId();
+        for (const auto& item : savedAccounts)
+        {
+            if (item.id == mainSelectedId) initialLogin = item.login;
+        }
+        accountPicker.Text(bnp::widen(initialLogin));
+        const auto initialSuggestion = session_->suggestBattleTag(initialLogin);
+        tagPicker.Text(bnp::widen(initialSuggestion.battleTag));
+        updateTagHint(bnp::widen(initialSuggestion.region));
+        aliasBox.Text(findAliasForLogin(initialLogin));
+
+        tagPicker.SelectionChanged([tagPicker, updateTagHint](auto&&, auto&&) mutable {
+            updateTagHint(L"");
+        });
+
+        content.Children().Append(info);
+        content.Children().Append(emailLabel);
         content.Children().Append(accountPicker);
+        content.Children().Append(tagLabel);
+        content.Children().Append(tagPicker);
+        content.Children().Append(tagHint);
         content.Children().Append(aliasBox);
         dialog.Content(content);
 
-        dialog.PrimaryButtonClick([this, accountPicker, aliasBox, accounts](auto&&, auto&&) {
+        dialog.PrimaryButtonClick([this, accountPicker, tagPicker, aliasBox](auto&&, auto&&) {
             if (!session_) return;
-            const int index = accountPicker.SelectedIndex();
-            if (index < 0 || static_cast<std::size_t>(index) >= accounts.size()) return;
-            const auto& chosen = accounts[static_cast<std::size_t>(index)];
+            const std::string login = trimText(bnp::narrow(accountPicker.Text()));
             const std::string alias = bnp::narrow(aliasBox.Text());
-            const auto result = session_->captureAccount(chosen.id, alias);
+            const std::string tag = trimText(bnp::narrow(tagPicker.Text()));
+            std::uint64_t accountLo = 0;
+            try
+            {
+                const auto selectedTag = tagPicker.SelectedItem()
+                    ? tagPicker.SelectedItem().try_as<ComboBoxItem>() : nullptr;
+                if (selectedTag && selectedTag.Content())
+                {
+                    const auto selectedContent = selectedTag.Content().try_as<winrt::hstring>();
+                    if (selectedContent && *selectedContent == tagPicker.Text())
+                    {
+                        const auto tagValue = selectedTag.Tag();
+                        if (tagValue) accountLo = std::stoull(bnp::narrow(winrt::unbox_value<winrt::hstring>(tagValue)));
+                    }
+                }
+            } catch (...) { accountLo = 0; }
+
+            const auto result = session_->captureAccountByLogin(login, alias, tag, accountLo);
             lastRenderSignature_.clear();
             renderSnapshot();
             if (!result.ok && hwnd_) {

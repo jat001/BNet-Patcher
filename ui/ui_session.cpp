@@ -145,9 +145,15 @@ void UiSession::requestAccountSwitch(const std::string& accountId) {
     if (controller_ && !exiting_) controller_->requestAccountSwitch(accountId);
 }
 
-AccountOpResult UiSession::captureAccount(const std::string& accountId, const std::string& alias) {
+AccountOpResult UiSession::captureAccountByLogin(const std::string& loginName, const std::string& alias,
+    const std::string& battleTag, std::uint64_t accountLo) {
     if (!controller_ || exiting_) return {false, "controller_unavailable", "控制器未运行，无法保存凭据。"};
-    return controller_->captureAccount(accountId, alias);
+    return controller_->captureAccountByLogin(loginName, alias, battleTag, accountLo);
+}
+
+BattleTagSuggestion UiSession::suggestBattleTag(const std::string& loginName) {
+    if (!controller_) return {};
+    return controller_->suggestBattleTag(loginName);
 }
 
 std::vector<TrayAccountItem> UiSession::accountMenuItems() {
@@ -156,8 +162,8 @@ std::vector<TrayAccountItem> UiSession::accountMenuItems() {
     for (const auto& account : controller_->snapshot().accounts.accounts) {
         TrayAccountItem item;
         item.accountId = account.id;
-        item.label = account.alias.empty() ? account.maskedLogin : account.alias + " (" + account.maskedLogin + ")";
-        if (!account.hasSnapshot) item.label += "（未收录）";
+        item.label = bnp::accountDisplayLabel(account);
+        if (account.isPrimary) item.label += "（当前）";
         item.canSwitch = account.hasSnapshot;
         items.push_back(std::move(item));
     }
@@ -170,12 +176,12 @@ void UiSession::switchAccountFromTray(const std::string& accountId) {
     bool canSwitch = false;
     for (const auto& account : controller_->snapshot().accounts.accounts) {
         if (account.id != accountId) continue;
-        label = account.alias.empty() ? account.maskedLogin : account.alias;
+        label = bnp::accountDisplayLabel(account);
         canSwitch = account.hasSnapshot;
         break;
     }
     if (!canSwitch) {
-        MessageBoxW(messageOwner(), L"该账号尚未收录凭据快照，请先在战网登录该账号并点击“保存当前账号”。",
+        MessageBoxW(messageOwner(), L"该账号尚未保存凭据快照，请先在战网登录该账号并点击“保存当前账号”。",
             L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -190,20 +196,18 @@ void UiSession::switchAccountFromTray(const std::string& accountId) {
 
 void UiSession::capturePrimaryFromTray() {
     if (!controller_ || exiting_) return;
-    std::string primaryLabel;
-    for (const auto& account : controller_->snapshot().accounts.accounts) {
-        if (account.isPrimary) {
-            primaryLabel = account.alias.empty() ? account.maskedLogin : account.alias;
-            break;
-        }
-    }
-    if (primaryLabel.empty()) {
+    const auto accountsState = controller_->snapshot().accounts;
+    const std::string primaryLogin = accountsState.primaryLogin;
+    if (primaryLogin.empty()) {
         MessageBoxW(messageOwner(), L"未找到战网当前默认账号。请先在战网登录账号并勾选记住账号，然后重试。",
             L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    const std::wstring prompt = L"即将把当前战网已保存的登录凭据保存到以下账号名下：\n" + widen(primaryLabel) +
-        L"\n\n请确认当前战网已登录该账号并勾选了“保持登录”。程序不读取密码，也不会关闭战网。是否继续？";
+    std::wstring prompt = L"即将把当前战网已保存的登录凭据保存到以下账号名下：\n" + widen(primaryLogin);
+    if (!accountsState.primaryBattleTag.empty()) {
+        prompt += L"\n推断 BattleTag：" + widen(accountsState.primaryBattleTag) + L"（请以战网实际昵称核对）";
+    }
+    prompt += L"\n\n请确认当前战网已登录该账号并勾选了“保持登录”。程序不读取密码，也不会关闭战网。是否继续？";
     if (MessageBoxW(messageOwner(), prompt.c_str(), L"BNet-Patcher - 保存当前登录账号",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;

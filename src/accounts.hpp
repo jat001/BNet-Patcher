@@ -10,30 +10,69 @@
 
 namespace bnp {
 
-// Public account state for snapshots and UI. Never carries a full login name or token bytes.
+// Optional BattleTag + region hint shown in picker dropdowns (public game nickname, not a credential).
+struct AccountBattleTagOption {
+    std::string battleTag;
+    std::string region;
+    std::uint64_t accountLo = 0;
+};
+
+// Profile item displayed in the switcher list. Contains ONLY captured profiles in
+// AccountSnapshotState::accounts; `login` is the full unmasked login email for local UI display.
 struct AccountItemStatus {
     std::string id;
-    std::string maskedLogin;
+    std::string login;
+    std::string battleTag;
+    std::string region;
     std::string alias;
-    bool savedInConfig = false;
-    bool isPrimary = false;
-    bool hasSnapshot = false;
+    bool hasSnapshot = true;
+    bool isPrimary = false;     // Matches Battle.net current SavedAccountNames[0].
+    bool savedInConfig = false; // Present in Battle.net SavedAccountNames.
     bool tokenPresentNow = false;
     std::string updatedAt;
 };
 
 struct AccountSnapshotState {
+    // Only profiles with a saved credential snapshot. Empty until the user saves at least one.
     std::vector<AccountItemStatus> accounts;
+    // Client.SavedAccountNames from Battle.net.config (Battle.net's own remembered login emails).
+    std::vector<std::string> rememberedLogins;
+    // Distinct BattleTags readable from Battle.net's local login_cache (for the capture picker).
+    std::vector<AccountBattleTagOption> availableBattleTags;
+    // Read-only info about Battle.net's current default login (SavedAccountNames[0]) and inferred tag.
+    std::string primaryLogin;
+    std::string primaryBattleTag;
+    std::string primaryRegion;
     bool busy = false;
-    std::string statusText = "在战网登录并勾选“保持登录”后可保存当前账号凭据；切换账号将重启战网客户端，不读取密码。";
-    std::string lastResultKind; // "" | "success" | "warning" | "error"
+    std::string statusText = "尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。";
+    std::string lastResultKind;
     std::string lastResultTime;
 };
 
 struct AccountOpResult {
     bool ok = false;
     std::string code;
-    std::string message; // Short user-facing text; may only contain masked logins or aliases, never full emails.
+    std::string message; // Short user-facing text; never written to logs.
+};
+
+// One row of Battle.net's CachedData.db login_cache table (metadata only).
+struct BattleTagRecord {
+    std::uint64_t accountLo = 0;
+    std::string battleTag;
+    std::string environment;
+};
+
+struct BattleTagSuggestion {
+    std::string battleTag;
+    std::string region;
+    std::uint64_t accountLo = 0;
+};
+
+struct CaptureOptions {
+    std::string alias;           // Empty keeps the existing alias on recapture.
+    std::string battleTag;       // Used when explicitBattleTag is true.
+    std::uint64_t accountLo = 0; // Optional login_cache account_id_lo binding (validated against tag).
+    bool explicitBattleTag = false; // False during silent refresh: preserve stored tag/accountLo.
 };
 
 struct AccountPaths {
@@ -42,6 +81,9 @@ struct AccountPaths {
     std::filesystem::path stateDir;             // <exeDir>\state\accounts
     std::filesystem::path backupDir;            // <exeDir>\backups
     std::filesystem::path battleNetExeOverride; // Optional explicit Battle.net.exe path (tests / portable override)
+    std::filesystem::path battleNetCacheDb;     // %LOCALAPPDATA%\Battle.net\CachedData.db
+    std::filesystem::path battleNetRoamingDir;  // %APPDATA%\Battle.net (<hex(accountLo)>.config files)
+    std::filesystem::path battleNetLocalDir;    // %LOCALAPPDATA%\Battle.net (Account/<lo>/account.db files)
 
     static AccountPaths fromExecutableDirectory(const std::filesystem::path& exeDirectory);
 };
@@ -51,7 +93,6 @@ struct AccountPaths {
 class AccountTokenVault {
 public:
     virtual ~AccountTokenVault() = default;
-    // Existence + REG_BINARY + size-bound check without reading value bytes.
     virtual bool contains(const std::wstring& valueName) const = 0;
     virtual std::optional<std::vector<std::uint8_t>> read(const std::wstring& valueName) const = 0;
     virtual bool write(const std::wstring& valueName, const std::vector<std::uint8_t>& data) = 0;
@@ -70,6 +111,9 @@ struct AccountDeps {
     AccountPaths paths;
     AccountTokenVault* vault = nullptr; // Non-owning; nullptr falls back to registry vault.
     AccountProcessHooks processes;      // Empty functions fall back to production Win32 hooks.
+    // Optional override for reading login_cache rows (tests inject fake records).
+    // Production default reads paths.battleNetCacheDb via Windows inbox winsqlite3.dll read-only.
+    std::function<std::vector<BattleTagRecord>()> queryBattleTags;
 
     static AccountDeps createDefault(const std::filesystem::path& exeDirectory);
 };
@@ -81,23 +125,34 @@ std::uint32_t murmurHash2Seed0(std::string_view data);
 std::string canonicalAccountLogin(std::string_view login);
 std::string unifiedAuthValueNameForLogin(std::string_view login); // 8 uppercase hex chars, or "" if invalid.
 std::string accountIdForLogin(std::string_view login);             // First 16 hex chars of sha256(canonical), or "".
-std::string maskAccountLogin(std::string_view login);
+std::string accountRegionFromEnvironment(std::string_view environment); // e.g. cn.actual... -> "CN".
+std::string accountDisplayLabel(const AccountItemStatus& item);   // Full login + optional tag/alias.
 
-// Read-only merged view of profiles + Battle.net.config SavedAccountNames + slot existence.
+// Pure selection: given (accountLo, latestActivityTicks) pairs, return the unique account within
+// windowTicks of the global maximum, or nullopt when ambiguous or empty.
+std::optional<std::uint64_t> selectUniqueActiveAccount(
+    const std::vector<std::pair<std::uint64_t, std::uint64_t>>& loToTicks, std::uint64_t windowTicks);
+
+// Read-only state for UI. `accounts` contains only profiles with saved snapshots.
 AccountSnapshotState queryAccountState(const AccountDeps& deps);
 
-// Capture the currently stored UnifiedAuth slot of the account identified by accountId.
-// Never closes Battle.net; empty alias keeps the existing alias of an already captured profile.
+// Infer the uniquely most recently active account_id_lo from <hex(lo)>.config and Account/<lo>/account.db mtimes.
+std::optional<std::uint64_t> inferActiveAccountId(const AccountDeps& deps);
+
+// Suggest BattleTag for the capture dialog (existing profile tag first, else unique active account inference).
+BattleTagSuggestion suggestBattleTagForLogin(const AccountDeps& deps, const std::string& loginName);
+
+// Capture credential snapshot for the account identified by an existing/saved/config account id.
 AccountOpResult captureAccountSnapshot(const AccountDeps& deps,
     const std::string& accountId, const std::string& alias = "");
 
-// Capture the current primary account (first entry of Client.SavedAccountNames).
+// Capture credential snapshot by explicit login name (supports typed email in the capture dialog).
+AccountOpResult captureAccountByLogin(const AccountDeps& deps,
+    const std::string& loginName, const CaptureOptions& options);
+
 AccountOpResult capturePrimaryAccountSnapshot(const AccountDeps& deps);
 
-// Full account switch: game-running guard -> load target snapshot -> close Battle.net ->
-// auto-refresh outgoing snapshot -> verified config backup -> write config + target UnifiedAuth slots ->
-// delete whitelisted public Cookies cache files (without reading) -> launch Battle.net.
-// Runs synchronously; Controller executes it on its worker thread.
+// Full account switch on Controller worker thread. Only captured profiles can be switched to.
 AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accountId);
 
 } // namespace bnp

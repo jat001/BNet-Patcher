@@ -180,18 +180,19 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Width="136">
+                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Width="190">
                         <TextBlock Text="战网账号" FontSize="14" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                        <TextBlock x:Name="AccountPrimaryText" Text="当前默认：未知" FontSize="11"
-                            TextTrimming="CharacterEllipsis"
+                        <TextBlock x:Name="AccountPrimaryText" Text="战网当前：未知" FontSize="11"
+                            TextWrapping="Wrap"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             AutomationProperties.AutomationId="AccountPrimaryText" />
                     </StackPanel>
 
                     <ComboBox x:Name="AccountComboBox" Grid.Column="1" MinHeight="32"
                         VerticalAlignment="Center" HorizontalAlignment="Stretch"
-                        PlaceholderText="选择已保存的战网账号"
+                        MinWidth="140"
+                        PlaceholderText="尚未保存可切换账号"
                         AutomationProperties.AutomationId="AccountComboBox"
                         AutomationProperties.Name="选择战网账号" />
 
@@ -222,7 +223,7 @@
 
                 <TextBlock x:Name="AccountFeedbackText" Grid.Row="1" FontSize="12" TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="在战网登录并勾选“保持登录”后可保存当前账号凭据；切换账号将重启战网客户端，不读取密码。"
+                    Text="尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。"
                     AutomationProperties.AutomationId="AccountFeedbackText" />
             </Grid>
         </Border>

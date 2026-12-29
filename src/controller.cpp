@@ -103,15 +103,31 @@ bool Controller::requestAccountSwitch(const std::string& accountId) {
     return true;
 }
 
-AccountOpResult Controller::captureAccount(const std::string& accountId, const std::string& alias) {
-    return runAccountCapture(false, accountId, alias);
+AccountOpResult Controller::captureAccountByLogin(const std::string& loginName, const std::string& alias,
+    const std::string& battleTag, std::uint64_t accountLo) {
+    return runAccountCapture([this, loginName, alias, battleTag, accountLo] {
+        CaptureOptions options;
+        options.alias = alias;
+        options.battleTag = battleTag;
+        options.accountLo = accountLo;
+        options.explicitBattleTag = true;
+        return bnp::captureAccountByLogin(accountDeps_, loginName, options);
+    }, false, accountIdForLogin(loginName));
 }
 
 AccountOpResult Controller::capturePrimaryAccount() {
-    return runAccountCapture(true, "", "");
+    const std::string primaryLogin = snapshot().accounts.primaryLogin;
+    return runAccountCapture([this] {
+        return bnp::capturePrimaryAccountSnapshot(accountDeps_);
+    }, true, accountIdForLogin(primaryLogin));
 }
 
-AccountOpResult Controller::runAccountCapture(bool primaryOnly, const std::string& accountId, const std::string& alias) {
+BattleTagSuggestion Controller::suggestBattleTag(const std::string& loginName) {
+    return bnp::suggestBattleTagForLogin(accountDeps_, loginName);
+}
+
+AccountOpResult Controller::runAccountCapture(const std::function<AccountOpResult()>& action,
+    bool primaryOnly, const std::string& knownLogId) {
     if (accountSwitchBusy_.load()) {
         return {false, "account_switch_busy", "正在切换战网账号，请稍候再保存凭据。"};
     }
@@ -119,17 +135,13 @@ AccountOpResult Controller::runAccountCapture(bool primaryOnly, const std::strin
     if (accountSwitchBusy_.load()) {
         return {false, "account_switch_busy", "正在切换战网账号，请稍候再保存凭据。"};
     }
-    const auto result = primaryOnly
-        ? bnp::capturePrimaryAccountSnapshot(accountDeps_)
-        : bnp::captureAccountSnapshot(accountDeps_, accountId, alias);
+    const auto result = action();
     auto fresh = queryAccountState(accountDeps_);
-    std::string logId = accountId;
-    if (primaryOnly) {
-        logId.clear();
-        for (const auto& item : fresh.accounts) if (item.isPrimary) logId = item.id;
-    }
     Logger logger(executableDirectory_ / L"logs", settings_.logMaximumBytes, settings_.logRetainedFiles);
-    logger.log("account_capture_finished", {{"profile_id", logId}, {"result_code", result.code}, {"ok", result.ok}});
+    nlohmann::json logDetails{{"result_code", result.code}, {"ok", result.ok}};
+    if (!knownLogId.empty()) logDetails["profile_id"] = knownLogId;
+    logger.log("account_capture_finished", logDetails);
+    (void)primaryOnly;
     {
         std::lock_guard snapLock(snapshotMutex_);
         fresh.busy = accountSwitchBusy_.load();
@@ -209,6 +221,11 @@ void Controller::run() {
         }
         if (fatalSessionError) session.stop();
     };
+
+    {
+        std::lock_guard lock(snapshotMutex_);
+        snapshot_.accounts = queryAccountState(accountDeps_);
+    }
 
     logger.log("controller_started", {{"protection_enabled", settings_.protectionEnabled}});
     while (!stopping_.load()) {
@@ -441,14 +458,21 @@ void Controller::run() {
         else if (yellow) next.overall = OverallStatus::Yellow;
         else next.overall = OverallStatus::Green;
         // Account switching never affects language protection OverallStatus or tray icon color.
-        {
+        if (!accountSwitchBusy_.load()) {
+            auto freshAccounts = queryAccountState(accountDeps_);
+            {
+                std::lock_guard lock(snapshotMutex_);
+                freshAccounts.statusText = snapshot_.accounts.statusText;
+                freshAccounts.lastResultKind = snapshot_.accounts.lastResultKind;
+                freshAccounts.lastResultTime = snapshot_.accounts.lastResultTime;
+            }
+            freshAccounts.busy = false;
+            next.accounts = std::move(freshAccounts);
+        } else {
             std::lock_guard lock(snapshotMutex_);
             next.accounts = snapshot_.accounts;
+            next.accounts.busy = true;
         }
-        if (!accountSwitchBusy_.load()) {
-            next.accounts.accounts = queryAccountState(accountDeps_).accounts;
-        }
-        next.accounts.busy = accountSwitchBusy_.load();
         {
             std::lock_guard lock(snapshotMutex_);
             snapshot_ = next;

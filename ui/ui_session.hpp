@@ -46,7 +46,9 @@ public:
     void openLogs();
 
     void requestAccountSwitch(const std::string& accountId);
-    AccountOpResult captureAccount(const std::string& accountId, const std::string& alias);
+    AccountOpResult captureAccountByLogin(const std::string& loginName, const std::string& alias,
+        const std::string& battleTag, std::uint64_t accountLo);
+    BattleTagSuggestion suggestBattleTag(const std::string& loginName);
 
 private:
     void switchAccountFromTray(const std::string& accountId);

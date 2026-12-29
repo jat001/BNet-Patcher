@@ -274,7 +274,7 @@ void TrayApp::showMenu() {
             AppendMenuW(accountMenu, flags, commandId, widen(item.label).c_str());
         }
         if (menuAccountIds_.empty()) {
-            AppendMenuW(accountMenu, MF_GRAYED, 0, L"（未发现已保存账号）");
+            AppendMenuW(accountMenu, MF_GRAYED, 0, L"（尚未保存账号）");
         }
         AppendMenuW(accountMenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(accountMenu, MF_STRING | (accountBusyNow ? MF_GRAYED : 0),

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <map>
 #include <set>
 
@@ -25,6 +26,7 @@ constexpr std::size_t MAX_TOKEN_BYTES = 8192;
 constexpr std::size_t MAX_SNAPSHOT_FILE_BYTES = 128 * 1024;
 constexpr std::size_t MAX_INDEX_FILE_BYTES = 256 * 1024;
 constexpr char DPAPI_ENTROPY[] = "BNet-Patcher.AccountContainer.v1";
+constexpr std::uint64_t ACTIVE_WINDOW_TICKS = 5ULL * 10000000ULL; // 5 seconds in 100 ns FILETIME units.
 
 const wchar_t* const COOKIE_WHITELIST[] = {
     L"Cookies", L"Cookies-journal", L"Cookies-wal", L"Cookies-shm",
@@ -46,6 +48,11 @@ bool isUpperHex8(std::string_view value) {
     return true;
 }
 
+std::string readStringField(const nlohmann::json& object, const char* key) {
+    if (!object.is_object() || !object.contains(key) || !object[key].is_string()) return {};
+    return object[key].get<std::string>();
+}
+
 std::string trimAscii(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r\n\f\v");
     if (first == std::string_view::npos) return {};
@@ -53,8 +60,8 @@ std::string trimAscii(std::string_view value) {
     return std::string(value.substr(first, last - first + 1));
 }
 
-std::string sanitizeAlias(std::string_view alias) {
-    const auto trimmed = trimAscii(alias);
+std::string sanitizeUtf8Text(std::string_view value, std::size_t maxWideUnits) {
+    const auto trimmed = trimAscii(value);
     std::string cleaned;
     cleaned.reserve(trimmed.size());
     for (const unsigned char c : trimmed) {
@@ -63,13 +70,8 @@ std::string sanitizeAlias(std::string_view alias) {
     }
     auto wide = widen(cleaned);
     if (wide.empty() && !cleaned.empty()) return {};
-    if (wide.size() > 48) wide.resize(48);
+    if (wide.size() > maxWideUnits) wide.resize(maxWideUnits);
     return narrow(wide);
-}
-
-std::string readStringField(const nlohmann::json& object, const char* key) {
-    if (!object.is_object() || !object.contains(key) || !object[key].is_string()) return {};
-    return object[key].get<std::string>();
 }
 
 std::string hexOf(const std::uint8_t* data, std::size_t size, bool upper) {
@@ -90,6 +92,13 @@ std::string formatHashHex8(std::uint32_t hash) {
         static_cast<std::uint8_t>(hash & 0xffU),
     };
     return hexOf(bytes.data(), bytes.size(), true);
+}
+
+std::string formatHexLower(std::uint64_t value) {
+    std::array<char, 32> buffer{};
+    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, 16);
+    if (result.ec != std::errc{}) return {};
+    return std::string(buffer.data(), result.ptr);
 }
 
 std::string sha256HexString(std::string_view text) {
@@ -263,7 +272,6 @@ std::filesystem::path indexFilePath(const AccountDeps& deps) {
 
 struct IndexEntry {
     std::string id;
-    std::string maskedLogin;
     std::string alias;
     std::vector<std::string> valueNames;
     bool hasSnapshot = false;
@@ -287,8 +295,7 @@ bool loadIndex(const AccountDeps& deps, std::vector<IndexEntry>& out) {
             IndexEntry entry;
             entry.id = item["id"].get<std::string>();
             if (!isLowerHex16(entry.id)) continue;
-            entry.maskedLogin = readStringField(item, "masked_login");
-            entry.alias = readStringField(item, "alias");
+            entry.alias = sanitizeUtf8Text(readStringField(item, "alias"), 48);
             entry.updatedAt = readStringField(item, "updated_at");
             if (item.contains("has_snapshot") && item["has_snapshot"].is_boolean()) {
                 entry.hasSnapshot = item["has_snapshot"].get<bool>();
@@ -315,7 +322,6 @@ bool saveIndex(const AccountDeps& deps, const std::vector<IndexEntry>& entries) 
     for (const auto& entry : entries) {
         ordered_json item = ordered_json::object();
         item["id"] = entry.id;
-        item["masked_login"] = entry.maskedLogin;
         item["alias"] = entry.alias;
         item["has_snapshot"] = entry.hasSnapshot;
         item["updated_at"] = entry.updatedAt;
@@ -332,6 +338,9 @@ struct SnapshotValue {
 
 struct LoadedSnapshot {
     std::string loginName;
+    std::string battleTag;
+    std::string region;
+    std::uint64_t accountLo = 0;
     std::vector<SnapshotValue> values;
 };
 
@@ -362,6 +371,12 @@ bool loadProfileSnapshot(const AccountDeps& deps, const std::string& id, LoadedS
         for (const auto& candidate : candidateValueNamesForLogin(loginName)) allowed.insert(candidate);
         LoadedSnapshot loaded;
         loaded.loginName = loginName;
+        loaded.battleTag = sanitizeUtf8Text(readStringField(json, "battle_tag"), 64);
+        loaded.region = sanitizeUtf8Text(readStringField(json, "region"), 8);
+        if (json.contains("account_lo") && json["account_lo"].is_number_integer()) {
+            const auto rawLo = json["account_lo"].get<std::int64_t>();
+            if (rawLo > 0) loaded.accountLo = static_cast<std::uint64_t>(rawLo);
+        }
         for (const auto& item : items) {
             if (!item.is_object()) return false;
             const auto name = readStringField(item, "name");
@@ -403,14 +418,143 @@ std::vector<std::string> savedAccountNamesFromConfig(const ordered_json& json) {
 }
 
 std::string accountLabel(const std::string& alias, const std::string& loginName) {
-    if (!alias.empty()) return alias;
-    return maskAccountLogin(loginName);
+    if (!alias.empty()) return alias + " (" + loginName + ")";
+    return loginName;
+}
+
+// Windows 10+ inbox winsqlite3.dll reader for login_cache (opened read-only; never creates -wal/-shm).
+std::vector<BattleTagRecord> queryBattleTagsFromSqlite(const std::filesystem::path& dbPath) {
+    std::vector<BattleTagRecord> rows;
+    std::error_code ec;
+    if (dbPath.empty() || !std::filesystem::is_regular_file(dbPath, ec) || ec) return rows;
+
+    struct SqliteApi {
+        HMODULE module = nullptr;
+        int(__cdecl* openV2)(const char*, void**, int, const char*) = nullptr;
+        int(__cdecl* prepareV2)(void*, const char*, int, void**, const char**) = nullptr;
+        int(__cdecl* step)(void*) = nullptr;
+        const unsigned char*(__cdecl* columnText)(void*, int) = nullptr;
+        long long(__cdecl* columnInt64)(void*, int) = nullptr;
+        int(__cdecl* finalize)(void*) = nullptr;
+        int(__cdecl* close)(void*) = nullptr;
+        int(__cdecl* busyTimeout)(void*, int) = nullptr;
+        bool valid() const {
+            return module && openV2 && prepareV2 && step && columnText && columnInt64 &&
+                finalize && close && busyTimeout;
+        }
+    };
+    static const SqliteApi api = []() {
+        SqliteApi a;
+        a.module = LoadLibraryExW(L"winsqlite3.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!a.module) return a;
+        a.openV2 = reinterpret_cast<int(__cdecl*)(const char*, void**, int, const char*)>(
+            GetProcAddress(a.module, "sqlite3_open_v2"));
+        a.prepareV2 = reinterpret_cast<int(__cdecl*)(void*, const char*, int, void**, const char**)>(
+            GetProcAddress(a.module, "sqlite3_prepare_v2"));
+        a.step = reinterpret_cast<int(__cdecl*)(void*)>(GetProcAddress(a.module, "sqlite3_step"));
+        a.columnText = reinterpret_cast<const unsigned char*(__cdecl*)(void*, int)>(
+            GetProcAddress(a.module, "sqlite3_column_text"));
+        a.columnInt64 = reinterpret_cast<long long(__cdecl*)(void*, int)>(
+            GetProcAddress(a.module, "sqlite3_column_int64"));
+        a.finalize = reinterpret_cast<int(__cdecl*)(void*)>(GetProcAddress(a.module, "sqlite3_finalize"));
+        a.close = reinterpret_cast<int(__cdecl*)(void*)>(GetProcAddress(a.module, "sqlite3_close"));
+        a.busyTimeout = reinterpret_cast<int(__cdecl*)(void*, int)>(GetProcAddress(a.module, "sqlite3_busy_timeout"));
+        return a;
+    }();
+    if (!api.valid()) return rows;
+
+    void* db = nullptr;
+    const std::string fileName = narrow(dbPath.wstring());
+    if (fileName.empty() || api.openV2(fileName.c_str(), &db, 0x00000001 /* SQLITE_OPEN_READONLY */, nullptr) != 0 || !db) {
+        if (db) api.close(db);
+        return rows;
+    }
+    struct DbGuard {
+        const SqliteApi* api;
+        void* db;
+        ~DbGuard() { if (db) api->close(db); }
+    } dbGuard{&api, db};
+    api.busyTimeout(db, 300);
+
+    void* stmt = nullptr;
+    if (api.prepareV2(db, "SELECT account_id_lo, battle_tag, environment FROM login_cache", -1, &stmt, nullptr) != 0 || !stmt) {
+        if (stmt) api.finalize(stmt);
+        return rows;
+    }
+    struct StmtGuard {
+        const SqliteApi* api;
+        void* stmt;
+        ~StmtGuard() { if (stmt) api->finalize(stmt); }
+    } stmtGuard{&api, stmt};
+
+    constexpr int kSqliteRow = 100;
+    constexpr std::size_t kMaxRows = 2000;
+    while (rows.size() < kMaxRows && api.step(stmt) == kSqliteRow) {
+        const long long rawLo = api.columnInt64(stmt, 0);
+        const unsigned char* tagText = api.columnText(stmt, 1);
+        const unsigned char* envText = api.columnText(stmt, 2);
+        if (rawLo <= 0 || !tagText) continue;
+        BattleTagRecord record;
+        record.accountLo = static_cast<std::uint64_t>(rawLo);
+        record.battleTag = reinterpret_cast<const char*>(tagText);
+        if (envText) record.environment = reinterpret_cast<const char*>(envText);
+        record.battleTag = sanitizeUtf8Text(record.battleTag, 64);
+        if (!record.battleTag.empty() && !widen(record.battleTag).empty()) {
+            rows.push_back(std::move(record));
+        }
+    }
+    return rows;
+}
+
+std::vector<BattleTagRecord> runQueryBattleTags(const AccountDeps& deps) {
+    if (deps.queryBattleTags) {
+        try {
+            return deps.queryBattleTags();
+        } catch (...) {
+            return {};
+        }
+    }
+    return queryBattleTagsFromSqlite(deps.paths.battleNetCacheDb);
+}
+
+std::uint64_t fileLastWriteTicks(const std::filesystem::path& path) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return 0;
+    if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return 0;
+    ULARGE_INTEGER u{};
+    u.LowPart = data.ftLastWriteTime.dwLowDateTime;
+    u.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    return u.QuadPart;
+}
+
+std::uint64_t latestActivityTicksForAccount(const AccountPaths& paths, std::uint64_t accountLo) {
+    if (accountLo == 0) return 0;
+    const auto configPath = paths.battleNetRoamingDir / narrowAsciiToWide(formatHexLower(accountLo) + ".config");
+    const auto dbPath = paths.battleNetLocalDir / L"Account" / narrowAsciiToWide(std::to_string(accountLo)) / L"account.db";
+    return std::max(fileLastWriteTicks(configPath), fileLastWriteTicks(dbPath));
+}
+
+std::optional<std::uint64_t> inferActiveFromRecords(const AccountPaths& paths,
+    const std::vector<BattleTagRecord>& records) {
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> pairs;
+    std::set<std::uint64_t> seen;
+    for (const auto& rec : records) {
+        if (rec.accountLo == 0 || !seen.insert(rec.accountLo).second) continue;
+        pairs.emplace_back(rec.accountLo, latestActivityTicksForAccount(paths, rec.accountLo));
+    }
+    return selectUniqueActiveAccount(pairs, ACTIVE_WINDOW_TICKS);
+}
+
+const BattleTagRecord* findRecordByLo(const std::vector<BattleTagRecord>& records, std::uint64_t lo) {
+    if (lo == 0) return nullptr;
+    for (const auto& rec : records) if (rec.accountLo == lo) return &rec;
+    return nullptr;
 }
 
 AccountTokenVault* effectiveVault(const AccountDeps& deps);
 
 AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string& loginName,
-    const std::string& valueName, const std::vector<std::uint8_t>& bytes, const std::string& alias) {
+    const std::string& valueName, const std::vector<std::uint8_t>& bytes, const CaptureOptions& options) {
     const auto id = accountIdForLogin(loginName);
     const auto canonical = canonicalAccountLogin(loginName);
     if (id.empty() || canonical.empty() || bytes.empty() || bytes.size() > MAX_TOKEN_BYTES ||
@@ -421,12 +565,54 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     if (!loadIndex(deps, index)) {
         return {false, "account_index_invalid", "账号索引文件读取失败，未写入快照。"};
     }
-    std::string finalAlias = sanitizeAlias(alias);
+    LoadedSnapshot existing;
+    const bool hasExisting = loadProfileSnapshot(deps, id, existing);
+
+    std::string finalAlias = sanitizeUtf8Text(options.alias, 48);
     if (finalAlias.empty()) {
         for (const auto& entry : index) {
             if (entry.id == id) {
-                finalAlias = sanitizeAlias(entry.alias);
+                finalAlias = entry.alias;
                 break;
+            }
+        }
+    }
+
+    const auto records = runQueryBattleTags(deps);
+    std::string finalTag;
+    std::string finalRegion;
+    std::uint64_t finalAccountLo = 0;
+    if (options.explicitBattleTag) {
+        finalTag = sanitizeUtf8Text(options.battleTag, 64);
+        if (!finalTag.empty()) {
+            bool bound = false;
+            if (options.accountLo != 0) {
+                const auto* rec = findRecordByLo(records, options.accountLo);
+                if (rec && rec->battleTag == finalTag) {
+                    finalAccountLo = options.accountLo;
+                    finalRegion = accountRegionFromEnvironment(rec->environment);
+                    bound = true;
+                }
+            }
+            if (!bound) {
+                std::vector<const BattleTagRecord*> tagMatches;
+                for (const auto& rec : records) if (rec.battleTag == finalTag) tagMatches.push_back(&rec);
+                if (tagMatches.size() == 1) {
+                    finalAccountLo = tagMatches.front()->accountLo;
+                    finalRegion = accountRegionFromEnvironment(tagMatches.front()->environment);
+                } else if (hasExisting && finalTag == existing.battleTag) {
+                    finalRegion = existing.region;
+                }
+            }
+        }
+    } else if (hasExisting) {
+        finalTag = existing.battleTag;
+        finalRegion = existing.region;
+        finalAccountLo = existing.accountLo;
+        if (finalAccountLo != 0) {
+            if (const auto* rec = findRecordByLo(records, finalAccountLo)) {
+                finalTag = rec->battleTag;
+                finalRegion = accountRegionFromEnvironment(rec->environment);
             }
         }
     }
@@ -436,6 +622,9 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     root["schema_version"] = 1;
     root["login_name"] = trimAscii(loginName);
     root["login_hash"] = sha256HexString(canonical);
+    root["battle_tag"] = finalTag;
+    root["region"] = finalRegion;
+    root["account_lo"] = finalAccountLo;
     root["captured_at"] = timestamp;
     root["values"] = ordered_json::array();
     ordered_json value = ordered_json::object();
@@ -461,7 +650,6 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     bool found = false;
     for (auto& entry : index) {
         if (entry.id == id) {
-            entry.maskedLogin = maskAccountLogin(loginName);
             entry.alias = finalAlias;
             entry.valueNames = {valueName};
             entry.hasSnapshot = true;
@@ -470,25 +658,27 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
             break;
         }
     }
-    if (!found) index.push_back({id, maskAccountLogin(loginName), finalAlias, {valueName}, true, timestamp});
+    if (!found) index.push_back({id, finalAlias, {valueName}, true, timestamp});
     if (!saveIndex(deps, index)) {
         return {false, "account_index_write_failed", "凭据快照已保存，但账号索引写入失败，请重试保存。"};
     }
-    return {true, "captured", "已保存账号 " + accountLabel(finalAlias, loginName) + " 的登录凭据（未读取密码）。"};
+    return {true, "captured", "已保存账号 " + accountLabel(finalAlias, trimAscii(loginName)) + " 的登录凭据（未读取密码）。"};
 }
 
-AccountOpResult captureForLogin(const AccountDeps& deps, const std::string& loginName, const std::string& alias) {
-    if (canonicalAccountLogin(loginName).empty()) return {false, "invalid_account_name", "账号名无效，无法保存凭据。"};
+AccountOpResult captureForLogin(const AccountDeps& deps, const std::string& loginName, const CaptureOptions& options) {
+    if (canonicalAccountLogin(loginName).empty()) {
+        return {false, "invalid_account_name", "账号名无效（需为非空合法邮箱/账号名且不含逗号），无法保存凭据。"};
+    }
     const auto candidates = candidateValueNamesForLogin(loginName);
     const auto* vault = effectiveVault(deps);
     for (const auto& name : candidates) {
         const auto data = vault->read(name);
         if (data && !data->empty() && data->size() <= MAX_TOKEN_BYTES) {
-            return storeSnapshotForLogin(deps, loginName, narrowAscii(name), *data, alias);
+            return storeSnapshotForLogin(deps, loginName, narrowAscii(name), *data, options);
         }
     }
     return {false, "account_token_not_found",
-        "战网当前没有该账号（" + maskAccountLogin(loginName) +
+        "战网当前没有该账号（" + trimAscii(loginName) +
         "）的已保存登录凭据。请先在战网登录该账号并勾选“保持登录”，再保存。"};
 }
 
@@ -768,11 +958,17 @@ AccountPaths AccountPaths::fromExecutableDirectory(const std::filesystem::path& 
         ? std::filesystem::path(std::wstring(buffer, appdataLen)) : std::filesystem::path{};
     paths.battleNetConfig = roaming.empty() ? std::filesystem::path(L"Battle.net.config")
         : roaming / L"Battle.net" / L"Battle.net.config";
+    paths.battleNetRoamingDir = roaming.empty() ? std::filesystem::path(L".")
+        : roaming / L"Battle.net";
     const auto localLen = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
     std::filesystem::path local = (localLen > 0 && localLen < MAX_PATH)
         ? std::filesystem::path(std::wstring(buffer, localLen)) : std::filesystem::path{};
     paths.localCookieDir = local.empty() ? std::filesystem::path(L"BrowserCaches\\common\\Network")
         : local / L"Battle.net" / L"BrowserCaches" / L"common" / L"Network";
+    paths.battleNetCacheDb = local.empty() ? std::filesystem::path(L"CachedData.db")
+        : local / L"Battle.net" / L"CachedData.db";
+    paths.battleNetLocalDir = local.empty() ? std::filesystem::path(L".")
+        : local / L"Battle.net";
     paths.stateDir = exeDirectory / L"state" / L"accounts";
     paths.backupDir = exeDirectory / L"backups";
     return paths;
@@ -849,33 +1045,46 @@ std::string accountIdForLogin(std::string_view login) {
     return digest.empty() ? std::string{} : digest.substr(0, 16);
 }
 
-std::string maskAccountLogin(std::string_view login) {
-    const auto trimmed = trimAscii(login);
-    const auto at = trimmed.rfind('@');
-    if (at != std::string::npos && at > 0 && at + 1 < trimmed.size()) {
-        const auto local = trimmed.substr(0, at);
-        std::string prefix;
-        for (char c : local) {
-            if (prefix.size() >= 2) break;
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) prefix.push_back(c);
-            else break;
-        }
-        const std::string domain = trimmed.substr(at + 1);
-        if (local.size() >= 4 && !prefix.empty()) {
-            const char last = local.back();
-            std::string tail = (last >= 'a' && last <= 'z') || (last >= 'A' && last <= 'Z') || (last >= '0' && last <= '9')
-                ? std::string(1, last) : std::string{};
-            return prefix + "***" + tail + "@" + domain;
-        }
-        if (local.size() == 3 && !prefix.empty()) return prefix + "***@" + domain;
-        return "***@" + domain;
+std::string accountRegionFromEnvironment(std::string_view environment) {
+    const auto lower = lowerAscii(trimAscii(environment));
+    if (lower.empty()) return {};
+    if (lower.rfind("cn.", 0) == 0 || lower.find(".battlenet.com.cn") != std::string::npos) return "CN";
+    const auto dot = lower.find('.');
+    const auto prefix = dot == std::string::npos ? lower : lower.substr(0, dot);
+    if (prefix.size() == 2) {
+        std::string upper = prefix;
+        for (auto& c : upper) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        return upper;
     }
-    bool allDigits = !trimmed.empty();
-    for (char c : trimmed) if (c < '0' || c > '9') allDigits = false;
-    if (allDigits && trimmed.size() >= 7) {
-        return trimmed.substr(0, 3) + "****" + trimmed.substr(trimmed.size() - 2);
+    return {};
+}
+
+std::string accountDisplayLabel(const AccountItemStatus& item) {
+    std::string label = item.login;
+    std::string tagPart = item.battleTag;
+    if (!tagPart.empty() && !item.region.empty()) tagPart += " " + item.region;
+    if (!tagPart.empty()) label += " [" + tagPart + "]";
+    if (!item.alias.empty()) label += " - " + item.alias;
+    return label;
+}
+
+std::optional<std::uint64_t> selectUniqueActiveAccount(
+    const std::vector<std::pair<std::uint64_t, std::uint64_t>>& loToTicks, std::uint64_t windowTicks) {
+    std::uint64_t maxTicks = 0;
+    for (const auto& entry : loToTicks) {
+        if (entry.first != 0) maxTicks = std::max(maxTicks, entry.second);
     }
-    return "***";
+    if (maxTicks == 0) return std::nullopt;
+    std::optional<std::uint64_t> found;
+    int count = 0;
+    for (const auto& entry : loToTicks) {
+        if (entry.first == 0 || entry.second == 0 || entry.second > maxTicks) continue;
+        if (maxTicks - entry.second <= windowTicks) {
+            found = entry.first;
+            ++count;
+        }
+    }
+    return count == 1 ? found : std::nullopt;
 }
 
 AccountSnapshotState queryAccountState(const AccountDeps& deps) {
@@ -883,85 +1092,132 @@ AccountSnapshotState queryAccountState(const AccountDeps& deps) {
     std::vector<IndexEntry> index;
     if (!loadIndex(deps, index)) index.clear();
 
-    std::vector<std::string> configNames;
     std::string raw;
     ordered_json configJson;
     if (readBattleNetConfigRaw(deps.paths, raw, configJson)) {
-        configNames = savedAccountNamesFromConfig(configJson);
+        state.rememberedLogins = savedAccountNamesFromConfig(configJson);
     }
+    if (!state.rememberedLogins.empty()) state.primaryLogin = state.rememberedLogins.front();
+    const std::string primaryCanonical = canonicalAccountLogin(state.primaryLogin);
 
-    struct MergedItem {
-        AccountItemStatus item;
-        std::vector<std::string> valueNames;
-        int configOrder = 1000000;
-    };
-    std::vector<MergedItem> merged;
-    std::map<std::string, std::size_t> positionById;
+    const auto records = runQueryBattleTags(deps);
+    std::map<std::uint64_t, const BattleTagRecord*> byLo;
+    for (const auto& rec : records) {
+        if (rec.accountLo != 0 && !byLo.contains(rec.accountLo)) byLo[rec.accountLo] = &rec;
+        state.availableBattleTags.push_back({rec.battleTag, accountRegionFromEnvironment(rec.environment), rec.accountLo});
+    }
+    std::sort(state.availableBattleTags.begin(), state.availableBattleTags.end(),
+        [](const AccountBattleTagOption& left, const AccountBattleTagOption& right) {
+            if (left.region != right.region) return left.region < right.region;
+            if (left.battleTag != right.battleTag) return left.battleTag < right.battleTag;
+            return left.accountLo < right.accountLo;
+        });
+    state.availableBattleTags.erase(std::unique(state.availableBattleTags.begin(), state.availableBattleTags.end(),
+        [](const AccountBattleTagOption& left, const AccountBattleTagOption& right) {
+            return left.battleTag == right.battleTag && left.region == right.region && left.accountLo == right.accountLo;
+        }), state.availableBattleTags.end());
 
-    for (std::size_t i = 0; i < configNames.size(); ++i) {
-        const auto& name = configNames[i];
-        const auto id = accountIdForLogin(name);
-        if (id.empty() || positionById.contains(id)) continue;
-        MergedItem item;
-        item.item.id = id;
-        item.item.maskedLogin = maskAccountLogin(name);
-        item.item.savedInConfig = true;
-        item.item.isPrimary = i == 0;
-        item.configOrder = static_cast<int>(i);
-        item.valueNames.push_back(unifiedAuthValueNameForLogin(name));
-        positionById[id] = merged.size();
-        merged.push_back(std::move(item));
+    if (const auto activeLo = inferActiveFromRecords(deps.paths, records)) {
+        if (const auto it = byLo.find(*activeLo); it != byLo.end()) {
+            state.primaryBattleTag = it->second->battleTag;
+            state.primaryRegion = accountRegionFromEnvironment(it->second->environment);
+        }
     }
 
     const auto* vault = effectiveVault(deps);
+    std::vector<AccountItemStatus> items;
     for (const auto& entry : index) {
         if (!entry.hasSnapshot) continue;
-        auto it = positionById.find(entry.id);
-        if (it == positionById.end()) {
-            MergedItem item;
-            item.item.id = entry.id;
-            item.item.maskedLogin = entry.maskedLogin.empty() ? std::string("***") : entry.maskedLogin;
-            item.item.alias = entry.alias;
-            item.item.hasSnapshot = true;
-            item.item.updatedAt = entry.updatedAt;
-            item.item.savedInConfig = false;
-            item.valueNames = entry.valueNames;
-            positionById[entry.id] = merged.size();
-            merged.push_back(std::move(item));
-        } else {
-            auto& item = merged[it->second];
-            item.item.alias = entry.alias;
-            item.item.hasSnapshot = true;
-            item.item.updatedAt = entry.updatedAt;
-            if (!entry.valueNames.empty()) item.valueNames = entry.valueNames;
-        }
-    }
+        LoadedSnapshot snap;
+        if (!loadProfileSnapshot(deps, entry.id, snap)) continue; // Only valid snapshots are listed.
 
-    for (auto& entry : merged) {
-        for (const auto& valueName : entry.valueNames) {
-            if (valueName.size() == 8 && vault->contains(narrowAsciiToWide(valueName))) {
-                entry.item.tokenPresentNow = true;
+        AccountItemStatus item;
+        item.id = entry.id;
+        item.login = snap.loginName;
+        item.alias = entry.alias;
+        item.hasSnapshot = true;
+        item.updatedAt = entry.updatedAt;
+        const auto canonical = canonicalAccountLogin(item.login);
+        item.isPrimary = !primaryCanonical.empty() && canonical == primaryCanonical;
+        for (const auto& remembered : state.rememberedLogins) {
+            if (canonicalAccountLogin(remembered) == canonical) {
+                item.savedInConfig = true;
                 break;
             }
         }
+        if (snap.accountLo != 0) {
+            if (const auto it = byLo.find(snap.accountLo); it != byLo.end()) {
+                item.battleTag = it->second->battleTag;
+                item.region = accountRegionFromEnvironment(it->second->environment);
+            } else {
+                item.battleTag = snap.battleTag;
+                item.region = snap.region;
+            }
+        } else {
+            item.battleTag = snap.battleTag;
+            item.region = snap.region;
+        }
+        for (const auto& value : snap.values) {
+            if (vault->contains(narrowAsciiToWide(value.name))) {
+                item.tokenPresentNow = true;
+                break;
+            }
+        }
+        items.push_back(std::move(item));
     }
-    std::stable_sort(merged.begin(), merged.end(), [](const MergedItem& left, const MergedItem& right) {
-        if (left.item.isPrimary != right.item.isPrimary) return left.item.isPrimary > right.item.isPrimary;
-        if (left.configOrder != right.configOrder) return left.configOrder < right.configOrder;
-        if (left.item.hasSnapshot != right.item.hasSnapshot) return left.item.hasSnapshot > right.item.hasSnapshot;
-        return left.item.id < right.item.id;
+    std::stable_sort(items.begin(), items.end(), [](const AccountItemStatus& left, const AccountItemStatus& right) {
+        const auto lc = canonicalAccountLogin(left.login);
+        const auto rc = canonicalAccountLogin(right.login);
+        if (lc != rc) return lc < rc;
+        return left.id < right.id;
     });
-    for (auto& entry : merged) state.accounts.push_back(std::move(entry.item));
+    state.accounts = std::move(items);
     return state;
+}
+
+std::optional<std::uint64_t> inferActiveAccountId(const AccountDeps& deps) {
+    const auto records = runQueryBattleTags(deps);
+    return inferActiveFromRecords(deps.paths, records);
+}
+
+BattleTagSuggestion suggestBattleTagForLogin(const AccountDeps& deps, const std::string& loginName) {
+    const auto records = runQueryBattleTags(deps);
+    std::map<std::uint64_t, const BattleTagRecord*> byLo;
+    for (const auto& rec : records) if (!byLo.contains(rec.accountLo)) byLo[rec.accountLo] = &rec;
+
+    const auto id = accountIdForLogin(loginName);
+    LoadedSnapshot existing;
+    if (!id.empty() && loadProfileSnapshot(deps, id, existing) && !existing.battleTag.empty()) {
+        BattleTagSuggestion result{existing.battleTag, existing.region, existing.accountLo};
+        if (existing.accountLo != 0) {
+            if (const auto it = byLo.find(existing.accountLo); it != byLo.end()) {
+                result.battleTag = it->second->battleTag;
+                result.region = accountRegionFromEnvironment(it->second->environment);
+            }
+        }
+        return result;
+    }
+
+    if (const auto activeLo = inferActiveFromRecords(deps.paths, records)) {
+        if (const auto it = byLo.find(*activeLo); it != byLo.end()) {
+            return {it->second->battleTag, accountRegionFromEnvironment(it->second->environment), *activeLo};
+        }
+    }
+    return {};
 }
 
 AccountOpResult captureAccountSnapshot(const AccountDeps& deps,
     const std::string& accountId, const std::string& alias) {
     std::string loginName;
     if (!resolveLoginForAccountId(deps, accountId, loginName)) {
-        return {false, "account_not_found", "未找到该账号的登录名，请确认它在战网已保存账号列表中或重新扫描。"};
+        return {false, "account_not_found", "未找到该账号的登录名，请通过“保存当前账号”确认邮箱后保存。"};
     }
-    return captureForLogin(deps, loginName, alias);
+    return captureForLogin(deps, loginName, CaptureOptions{alias, "", 0, false});
+}
+
+AccountOpResult captureAccountByLogin(const AccountDeps& deps,
+    const std::string& loginName, const CaptureOptions& options) {
+    return captureForLogin(deps, loginName, options);
 }
 
 AccountOpResult capturePrimaryAccountSnapshot(const AccountDeps& deps) {
@@ -974,7 +1230,14 @@ AccountOpResult capturePrimaryAccountSnapshot(const AccountDeps& deps) {
     if (names.empty()) {
         return {false, "no_saved_accounts", "战网当前没有已保存的登录账号名。请先在战网登录并勾选记住账号。"};
     }
-    return captureForLogin(deps, names.front(), "");
+    CaptureOptions options;
+    const auto suggestion = suggestBattleTagForLogin(deps, names.front());
+    if (!suggestion.battleTag.empty()) {
+        options.explicitBattleTag = true;
+        options.battleTag = suggestion.battleTag;
+        options.accountLo = suggestion.accountLo;
+    }
+    return captureForLogin(deps, names.front(), options);
 }
 
 AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accountId) {
@@ -1007,10 +1270,10 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
         if (battleNetWasRunning) hooks.launch(resolveBattleNetExecutable(deps.paths, configBefore));
     };
 
-    // Auto-refresh outgoing account snapshot from its own UnifiedAuth slot (never overwrite with empty).
+    // Auto-refresh outgoing account snapshot (preserves its stored BattleTag).
     const auto outgoingNames = savedAccountNamesFromConfig(configBefore);
     if (!outgoingNames.empty() && accountIdForLogin(outgoingNames.front()) != accountId) {
-        (void)captureForLogin(deps, outgoingNames.front(), "");
+        (void)captureForLogin(deps, outgoingNames.front(), CaptureOptions{});
     }
 
     // Verified backup before any config or registry write.
@@ -1062,13 +1325,11 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
     const int cookieFailures = deletePublicLoginCookies(deps.paths.localCookieDir);
     const auto launchPath = resolveBattleNetExecutable(deps.paths, configBefore);
     const bool launched = hooks.launch(launchPath);
-    const auto label = [&]() {
-        std::vector<IndexEntry> index;
-        if (loadIndex(deps, index)) {
-            for (const auto& entry : index) if (entry.id == accountId) return accountLabel(entry.alias, targetLogin);
-        }
-        return maskAccountLogin(targetLogin);
-    }();
+    std::string label = targetLogin;
+    std::vector<IndexEntry> index;
+    if (loadIndex(deps, index)) {
+        for (const auto& entry : index) if (entry.id == accountId) label = accountLabel(entry.alias, targetLogin);
+    }
 
     if (!launched) {
         return {false, "battlenet_launch_failed",
