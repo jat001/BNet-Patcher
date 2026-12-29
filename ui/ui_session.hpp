@@ -45,7 +45,13 @@ public:
     void openSettings();
     void openLogs();
 
+    void requestAccountSwitch(const std::string& accountId);
+    AccountOpResult captureAccount(const std::string& accountId, const std::string& alias);
+
 private:
+    void switchAccountFromTray(const std::string& accountId);
+    void capturePrimaryFromTray();
+    std::vector<TrayAccountItem> accountMenuItems();
     void openPath(const std::filesystem::path& path);
     HWND messageOwner() const;
 

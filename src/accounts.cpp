@@ -46,16 +46,30 @@ bool isUpperHex8(std::string_view value) {
     return true;
 }
 
-std::string readStringField(const nlohmann::json& object, const char* key) {
-    if (!object.is_object() || !object.contains(key) || !object[key].is_string()) return {};
-    return object[key].get<std::string>();
-}
-
 std::string trimAscii(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r\n\f\v");
     if (first == std::string_view::npos) return {};
     const auto last = value.find_last_not_of(" \t\r\n\f\v");
     return std::string(value.substr(first, last - first + 1));
+}
+
+std::string sanitizeAlias(std::string_view alias) {
+    const auto trimmed = trimAscii(alias);
+    std::string cleaned;
+    cleaned.reserve(trimmed.size());
+    for (const unsigned char c : trimmed) {
+        if (c < 0x20U || c == 0x7fU) continue;
+        cleaned.push_back(static_cast<char>(c));
+    }
+    auto wide = widen(cleaned);
+    if (wide.empty() && !cleaned.empty()) return {};
+    if (wide.size() > 48) wide.resize(48);
+    return narrow(wide);
+}
+
+std::string readStringField(const nlohmann::json& object, const char* key) {
+    if (!object.is_object() || !object.contains(key) || !object[key].is_string()) return {};
+    return object[key].get<std::string>();
 }
 
 std::string hexOf(const std::uint8_t* data, std::size_t size, bool upper) {
@@ -407,11 +421,11 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     if (!loadIndex(deps, index)) {
         return {false, "account_index_invalid", "账号索引文件读取失败，未写入快照。"};
     }
-    std::string finalAlias = alias;
+    std::string finalAlias = sanitizeAlias(alias);
     if (finalAlias.empty()) {
         for (const auto& entry : index) {
             if (entry.id == id) {
-                finalAlias = entry.alias;
+                finalAlias = sanitizeAlias(entry.alias);
                 break;
             }
         }
@@ -846,7 +860,15 @@ std::string maskAccountLogin(std::string_view login) {
             if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) prefix.push_back(c);
             else break;
         }
-        return (prefix.empty() ? std::string("*") : prefix) + "***@" + trimmed.substr(at + 1);
+        const std::string domain = trimmed.substr(at + 1);
+        if (local.size() >= 4 && !prefix.empty()) {
+            const char last = local.back();
+            std::string tail = (last >= 'a' && last <= 'z') || (last >= 'A' && last <= 'Z') || (last >= '0' && last <= '9')
+                ? std::string(1, last) : std::string{};
+            return prefix + "***" + tail + "@" + domain;
+        }
+        if (local.size() == 3 && !prefix.empty()) return prefix + "***@" + domain;
+        return "***@" + domain;
     }
     bool allDigits = !trimmed.empty();
     for (char c : trimmed) if (c < '0' || c > '9') allDigits = false;

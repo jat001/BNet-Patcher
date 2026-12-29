@@ -234,9 +234,9 @@ void testPureHelpers() {
         "account id is case insensitive");
     expectEq(bnp::accountIdForLogin("alice@example.com").size(), 16U, "account id length");
 
-    expectEq(bnp::maskAccountLogin("alice@example.com"), std::string("al***@example.com"), "email mask format");
+    expectEq(bnp::maskAccountLogin("alice@example.com"), std::string("al***e@example.com"), "email mask format");
     expectEq(bnp::maskAccountLogin("bob@example.com"), std::string("bo***@example.com"), "short local email mask");
-    expectEq(bnp::maskAccountLogin("a@example.com"), std::string("a***@example.com"), "single char local email mask");
+    expectEq(bnp::maskAccountLogin("a@example.com"), std::string("***@example.com"), "single char local email mask");
     expectEq(bnp::maskAccountLogin("13812345678"), std::string("138****78"), "phone mask format");
     expectEq(bnp::maskAccountLogin("abc"), std::string("***"), "short non-email mask");
 }
@@ -260,7 +260,7 @@ void testCaptureAndPrivacy() {
 
     const auto indexText = bnp::readTextFile(h.deps.paths.stateDir / L"accounts.json").value_or("");
     check(!containsText(indexText, h.loginA), "index file has no full email plaintext");
-    check(containsText(indexText, "al***@example.com") && containsText(indexText, "主号"), "index stores mask and alias");
+    check(containsText(indexText, "al***e@example.com") && containsText(indexText, "主号"), "index stores mask and alias");
 
     const auto snapshotPath = h.deps.paths.stateDir / (std::wstring(h.idA.begin(), h.idA.end()) + L".dat");
     const auto snapshotBytes = bnp::readFileBytes(snapshotPath).value_or(std::vector<std::uint8_t>{});

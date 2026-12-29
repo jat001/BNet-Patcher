@@ -48,6 +48,7 @@ bool needsTarget(const ProductSnapshot& product) {
 Controller::Controller(std::filesystem::path executableDirectory, Settings settings)
     : executableDirectory_(std::move(executableDirectory)), settings_(std::move(settings)),
       paused_(!settings_.protectionEnabled) {
+    accountDeps_ = AccountDeps::createDefault(executableDirectory_);
     snapshot_.paused = paused_.load();
 }
 
@@ -82,6 +83,63 @@ AppSnapshot Controller::snapshot() const {
     return snapshot_;
 }
 const std::filesystem::path& Controller::executableDirectory() const { return executableDirectory_; }
+
+bool Controller::requestAccountSwitch(const std::string& accountId) {
+    if (accountId.size() != 16) return false;
+    if (accountSwitchBusy_.load()) return false;
+    {
+        std::lock_guard reqLock(accountRequestMutex_);
+        if (!pendingSwitchAccountId_.empty() || accountSwitchBusy_.load()) return false;
+        pendingSwitchAccountId_ = accountId;
+        accountSwitchBusy_.store(true);
+    }
+    {
+        std::lock_guard snapLock(snapshotMutex_);
+        snapshot_.accounts.busy = true;
+        snapshot_.accounts.statusText = "正在准备切换战网账号，即将关闭并重启战网客户端…";
+        snapshot_.accounts.lastResultKind.clear();
+    }
+    rescan_ = true; // Wakes the worker loop within one 25 ms sleep step.
+    return true;
+}
+
+AccountOpResult Controller::captureAccount(const std::string& accountId, const std::string& alias) {
+    return runAccountCapture(false, accountId, alias);
+}
+
+AccountOpResult Controller::capturePrimaryAccount() {
+    return runAccountCapture(true, "", "");
+}
+
+AccountOpResult Controller::runAccountCapture(bool primaryOnly, const std::string& accountId, const std::string& alias) {
+    if (accountSwitchBusy_.load()) {
+        return {false, "account_switch_busy", "正在切换战网账号，请稍候再保存凭据。"};
+    }
+    std::lock_guard opLock(accountOpMutex_);
+    if (accountSwitchBusy_.load()) {
+        return {false, "account_switch_busy", "正在切换战网账号，请稍候再保存凭据。"};
+    }
+    const auto result = primaryOnly
+        ? bnp::capturePrimaryAccountSnapshot(accountDeps_)
+        : bnp::captureAccountSnapshot(accountDeps_, accountId, alias);
+    auto fresh = queryAccountState(accountDeps_);
+    std::string logId = accountId;
+    if (primaryOnly) {
+        logId.clear();
+        for (const auto& item : fresh.accounts) if (item.isPrimary) logId = item.id;
+    }
+    Logger logger(executableDirectory_ / L"logs", settings_.logMaximumBytes, settings_.logRetainedFiles);
+    logger.log("account_capture_finished", {{"profile_id", logId}, {"result_code", result.code}, {"ok", result.ok}});
+    {
+        std::lock_guard snapLock(snapshotMutex_);
+        fresh.busy = accountSwitchBusy_.load();
+        fresh.statusText = result.message;
+        fresh.lastResultKind = result.ok ? "success" : "error";
+        fresh.lastResultTime = utcNow();
+        snapshot_.accounts = std::move(fresh);
+    }
+    return result;
+}
 
 void Controller::run() {
     Logger logger(executableDirectory_ / L"logs", settings_.logMaximumBytes, settings_.logRetainedFiles);
@@ -156,6 +214,40 @@ void Controller::run() {
     while (!stopping_.load()) {
         const auto now = std::chrono::steady_clock::now();
         drainEvents();
+
+        std::string pendingSwitch;
+        {
+            std::lock_guard reqLock(accountRequestMutex_);
+            pendingSwitch.swap(pendingSwitchAccountId_);
+        }
+        if (!pendingSwitch.empty() && !stopping_.load()) {
+            logger.log("account_switch_started", {{"profile_id", pendingSwitch}});
+            if (session.active()) session.stop();
+            ready = false;
+            protectedProducts.clear();
+            nextAttempt = std::chrono::steady_clock::time_point::min();
+            AccountOpResult switchResult;
+            {
+                std::lock_guard opLock(accountOpMutex_);
+                switchResult = switchAccount(accountDeps_, pendingSwitch);
+            }
+            accountSwitchBusy_.store(false);
+            logger.log("account_switch_finished", {{"profile_id", pendingSwitch},
+                {"result_code", switchResult.code}, {"ok", switchResult.ok}});
+            auto freshAccounts = queryAccountState(accountDeps_);
+            {
+                std::lock_guard snapLock(snapshotMutex_);
+                freshAccounts.busy = false;
+                freshAccounts.statusText = switchResult.message;
+                freshAccounts.lastResultKind = switchResult.ok
+                    ? (switchResult.code == "switched" ? "success" : "warning") : "error";
+                freshAccounts.lastResultTime = utcNow();
+                snapshot_.accounts = std::move(freshAccounts);
+            }
+            nextAttempt = std::chrono::steady_clock::time_point::min();
+            rescan_ = true;
+        }
+
         const bool forceDiscovery = rescan_.exchange(false);
         if (forceDiscovery || now - lastDiscovery >= std::chrono::seconds(10)) {
             discovered = discoverProducts(settings_.productDatabase, settings_.configurationCache);
@@ -348,6 +440,15 @@ void Controller::run() {
         else if (red) next.overall = OverallStatus::Red;
         else if (yellow) next.overall = OverallStatus::Yellow;
         else next.overall = OverallStatus::Green;
+        // Account switching never affects language protection OverallStatus or tray icon color.
+        {
+            std::lock_guard lock(snapshotMutex_);
+            next.accounts = snapshot_.accounts;
+        }
+        if (!accountSwitchBusy_.load()) {
+            next.accounts.accounts = queryAccountState(accountDeps_).accounts;
+        }
+        next.accounts.busy = accountSwitchBusy_.load();
         {
             std::lock_guard lock(snapshotMutex_);
             snapshot_ = next;

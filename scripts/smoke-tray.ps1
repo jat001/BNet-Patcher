@@ -123,7 +123,7 @@ $headerIds = @('Header_Product', 'Header_Kind', 'Header_Region', 'Header_Version
 $rows = @()
 $buttons = @()
 $texts = @{}
-$textIds = @('AgentStatusText', 'LastRefreshText', 'FooterNoteText', 'OverallSummaryText')
+$textIds = @('AgentStatusText', 'LastRefreshText', 'FooterNoteText', 'OverallSummaryText', 'AccountFeedbackText')
 foreach ($el in $all) {
     $aid = $el.Current.AutomationId
     if ($headerIds -contains $aid) {
@@ -176,9 +176,10 @@ function Assert-UiSnapshot($snap, [string]$tag, [int]$expectedProducts) {
     if ($snap.Texts.AgentStatusText -notlike 'Agent*') { throw "$tag AgentStatusText not populated: $($snap.Texts.AgentStatusText)" }
     if ([string]::IsNullOrWhiteSpace($snap.Texts.LastRefreshText)) { throw "$tag LastRefreshText is empty." }
     if ($snap.Texts.FooterNoteText -notlike "*$pausedPhrase*") { throw "$tag paused footer note not visible." }
+    if ([string]::IsNullOrWhiteSpace($snap.Texts.AccountFeedbackText)) { throw "$tag AccountFeedbackText is empty." }
 
     $buttonIds = @($snap.Buttons | ForEach-Object { $_.id } | Sort-Object)
-    $expectedButtons = @('LogsButton', 'PauseButton', 'RescanButton', 'StartupButton') | Sort-Object
+    $expectedButtons = @('AccountCaptureButton', 'AccountSwitchButton', 'LogsButton', 'PauseButton', 'RescanButton', 'StartupButton') | Sort-Object
     if (($buttonIds -join ',') -ne ($expectedButtons -join ',')) {
         throw "$tag unexpected button set: $($buttonIds -join ',')"
     }
@@ -359,7 +360,7 @@ try {
         MinClampedSize = "${minW}x${minH}"
         DpiAwarenessPerMonitor = $true
         WindowDpi = $windowDpi
-        ButtonsChecked = 4
+        ButtonsChecked = 6
         CleanExit = $true
         AgentAttachAttempts = 0
         StartupRegistryUnchanged = $true

@@ -33,13 +33,14 @@ x86 agent-hook-x86.dll（同目录原生插件，未改动）
 
 ### 1.1 界面内容与交互边界
 
-- 2026-12-29 视觉现代化改版（只改界面呈现与窗口图标，不改产品策略、控制器、内存引擎或生命周期）：Fluent Mica 画布上采用“开放 Hero 状态区 + 单张运行信息条 + 图标按钮行 + 一张产品表 + 底部规则说明”的分层结构，替代原先标题右侧文字 + 常驻 `InfoBar` + Agent 卡片三处重复状态文字的布局。明暗主题跟随系统，动态语义色经 `RootGrid.ActualTheme` / `ActualThemeChanged` 自适应。
+- 2026-12-29 视觉现代化改版（只改界面呈现与窗口图标，不改产品策略、控制器、内存引擎或生命周期）：Fluent Mica 画布上采用分层结构替代原先标题右侧文字 + 常驻 `InfoBar` + Agent 卡片三处重复状态文字的布局。同日后续经用户确认加入“战网账号切换”后，当前分层为“开放 Hero 状态区 + 单张运行信息条 + 图标按钮行 + 战网账号卡片 + 一张产品表 + 底部规则说明”（账号切换设计、边界与测试见 `13-account-switching.md`）。明暗主题跟随系统，动态语义色经 `RootGrid.ActualTheme` / `ActualThemeChanged` 自适应。
 - 窗口与图标：保留系统原生标题栏（标题 `BNet-Patcher`）与 `MicaBackdrop`，内嵌品牌盾牌图标 `ui/app.ico`（经 `ui/app.rc` 原生 `<ResourceCompile>` 编译进 EXE，标题栏/任务栏通过 `WM_SETICON` 设置，发布目录仍不新增文件）。
-- **为什么不启用 `ExtendsContentIntoTitleBar` 或修改 `AppWindow.TitleBar` 颜色**（本轮实测结论）：一旦开启内容延伸到标题栏，或设置 `AppWindow.TitleBar` 的背景/按钮颜色，WinAppSDK 就会改用自绘标题栏按钮，使 `Minimize`、`Maximize`、`Close` 三个按钮出现在窗口 UIA `Descendants` 子树中，直接破坏下文“按钮集合恰好为 4 个”的硬约束；且标准标题栏设置透明背景色会被按不透明黑渲染。因此标题栏按钮与背景完全交由系统原生绘制（用户系统开启的个性化强调色标题栏尊重系统设置），UIA 只暴露 4 个业务按钮。
+- **为什么不启用 `ExtendsContentIntoTitleBar` 或修改 `AppWindow.TitleBar` 颜色**（本轮实测结论）：一旦开启内容延伸到标题栏，或设置 `AppWindow.TitleBar` 的背景/按钮颜色，WinAppSDK 就会改用自绘标题栏按钮，使 `Minimize`、`Maximize`、`Close` 三个按钮出现在窗口 UIA `Descendants` 子树中，直接破坏下文“业务按钮集合恰好为固定集合”的硬约束；且标准标题栏设置透明背景色会被按不透明黑渲染。因此标题栏按钮与背景完全交由系统原生绘制（用户系统开启的个性化强调色标题栏尊重系统设置），UIA 只暴露当前固定业务按钮。
 - 顶部 Hero 状态区：54×54 圆角盾牌徽章 `HeroMedallion`（按绿/黄/红/灰四档切换自绘矢量盾牌对勾/时钟/感叹号/暂停图标与浅/深主题语义色，矢量 `Path` 图标不依赖 Segoe Fluent Icons 字体，Windows 10 同样清晰）+ 24pt 状态标题 `OverallSummaryText`（保护正常/等待或警告/未保护或错误/保护已暂停）+ 副标题 `OverallSubtitleText`（按 Agent 未运行、正在接管、不受支持等给出简明说明）。
 - 错误提示：无错误时完全 `Collapsed` 不占布局空间（原常驻 `InfoBar` 已移除）；有 `snap.error`（排除 `protection_paused_warning`）或开机启动错误时显示 `ErrorBanner`，内含 `ShortErrorText`（截断到 160 字符，悬停提示保留完整错误文本与开机启动详情），颜色按严重级别取红/黄语义色。
 - Agent 运行信息条：一张卡片内三栏加分隔细线——代理状态（状态圆点 `AgentStatusDot` + `AgentStatusText`，文本仍以 `Agent：` 开头）、版本号 `AgentVersionText`（无版本显示 `—`）、最近成功配置刷新 `LastRefreshText`（将控制器写入的 UTC ISO 时间 `YYYY-MM-DDTHH:MM:SSZ` 转换为本地时间 `YYYY-MM-DD HH:mm:ss` 显示，悬停提示保留 UTC 原文；无记录显示“暂无”）。
-- 窗口按钮固定为 4 个：重新扫描（`RescanButton`）、暂停/恢复保护（`PauseButton`，`AccentButtonStyle` 主按钮，图标与文字在暂停/恢复间切换，暂停前弹确认）、打开日志目录（`LogsButton`）、登录启动开关（`StartupButton`）。四个按钮均带自绘矢量图标与显式 `AutomationProperties.Name`，UIA 按钮 AutomationId 集合恰好为 `LogsButton, PauseButton, RescanButton, StartupButton`，按钮名称不含“语言”，无语言安装、语言选择或更新按钮。
+- 窗口按钮固定为 6 个（2026-12-29 加入账号切换后；视觉现代化初版曾为 4 个）：原有 4 个为重新扫描（`RescanButton`）、暂停/恢复保护（`PauseButton`，`AccentButtonStyle` 主按钮，图标与文字在暂停/恢复间切换，暂停前弹确认）、打开日志目录（`LogsButton`）、登录启动开关（`StartupButton`），位置不变；战网账号卡片内新增切换账号（`AccountSwitchButton`）和保存当前登录账号（`AccountCaptureButton`）两个按钮。六个按钮均带自绘矢量图标与显式 `AutomationProperties.Name`，UIA 按钮 AutomationId 集合恰好为 `AccountCaptureButton, AccountSwitchButton, LogsButton, PauseButton, RescanButton, StartupButton`（排序后），按钮名称不含“语言”，无语言安装、语言选择或更新按钮。
+- 战网账号卡片（`Grid.Row=3`，产品标题行与产品表卡片相应顺延至 Row 4 / Row 5 / 底部说明 Row 6）：显示“战网账号”标题、`AccountPrimaryText`（当前默认账号备注或脱敏邮箱）、`AccountComboBox`（下拉项为备注/脱敏邮箱 + `[已收录]`/`[未收录]` 标记，`Tag` 存 `accountId` 以在轮询刷新时保持选中项）、`AccountSwitchButton`（仅已收录快照且非 busy 时启用）与 `AccountCaptureButton`（弹出 `ContentDialog` 确认归属账号和可选备注）以及结果反馈行 `AccountFeedbackText`（按 success/warning/error 着色，不影响 `OverallStatus`）。收录弹窗的 `ComboBox`/`TextBox` 不进入 UIA `Button` 按钮集合断言。窗口默认尺寸调整为 `1040x790 DIP`，最小尺寸调整为 `720x560 DIP`；产品表仍占 `*` 弹性行，`ColumnHeaderGrid` 在卡片固定表头区不随滚动压缩，`ProductRow_*` 命名空间不与账号控件重叠。
 - 产品表：上方“产品保护状态”标题 + 右侧统计 `ProductSummaryText`（如 `共 6 个产品` / `已保护 2 / 共 6 个产品`）；圆角卡片内 6 列（产品、类型、区域、版本、状态、简短错误），6 个 `Header_*` AutomationId 与表头文本保持不变。列宽为星号比例 `26 / 12 / 7 / 12.5 / 17 / 25.5`、`ColumnSpacing=10`，表头宽度与 `ProductRows` 视口精确同步（扣除两侧 16/14 内边距），随窗口等比缩放、最小宽度 720 DIP 下本机 6 个产品名称/类型/版本/胶囊均完整显示。
 - 行样式与单元格：行最小高 44 DIP、行间细分隔线（末行无分隔线）、指针悬停淡色高亮（`weak_ref` 避免事件循环引用）；产品名 SemiBold 主色，类型/版本为次级色；区域列 `CN` 显示蓝色圆角标签芯片（其余 `Global`/`Unknown` 仍为 `regionName` 原文文本）；状态列为“状态圆点 + 简短状态文字”胶囊（如 `已保护`/`等待读取`/`全球版跳过`/`已暂停`/`错误`，完整 `productStatusLabel` 原文写入 UIA `Name` 与悬停提示，不截断无障碍信息）；简短错误非空时红色显示、为空显示 `—`，悬停提示保留完整错误。列表为空时显示引导提示 `EmptyProductsText`（不使用 `ProductRow_*` AutomationId）。
 - 暂停时底部 `FooterNoteText` 明确提示“保护已暂停：后续战网更新可能重新应用官方语言限制……”；正常时说明语言安装、移除及文本/语音选择由战网管理，全球版和 PTR/Beta 不被修改。
@@ -198,32 +199,32 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 4. 实测体积与依赖
 
-### 4.1 `build/native/app/` 干净发布目录（Release，2026-12-29 视觉现代化后实测）
+### 4.1 `build/native/app/` 干净发布目录（Release，2026-12-29 加入战网账号切换后最新实测）
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,091,584 |
+| `BNet-Patcher.exe` | 1,322,496 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
-| `MainWindow.xbf` | 8,785 |
-| `BNet-Patcher.pri` | 10,360 |
+| `MainWindow.xbf` | 10,590 |
+| `BNet-Patcher.pri` | 12,160 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **1,662,612（约 1.586 MiB / 1,623.64 KiB）** |
+| **合计（7 个文件，2 个目录）** | **1,897,129（约 1.809 MiB / 1,852.67 KiB）** |
 
-其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest` 与内嵌品牌图标 `app.ico` 后实测）：
+其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest`、内嵌品牌图标 `app.ico` 与账号切换模块后实测）：
 
-- 核心 EXE + x86 插件 = `1,240,064` 字节（约 1.183 MiB）。
-- PRI + XBF 合计 `19,837` 字节（约 19.37 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
+- 核心 EXE + x86 插件 = `1,470,976` 字节（约 1.403 MiB）。
+- PRI + XBF 合计 `23,442` 字节（约 22.89 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录。
-- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.60%**。
-- 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）。
+- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.82%**。
+- 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与脱敏索引（同样属于运行时生成数据）。
 
-研究预算 `2–8 MiB` 为估算区间，实测约 `1.586 MiB` 低于该区间，满足“小型应用目录”目标，且未使用 UPX 或任何压缩。（2026-12-23 首次迁移基线值为 1,636,073 字节 / 约 1.560 MiB，属历史记录。）
+研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.809 MiB` 处于预算区间内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB，仅作历史记录。）
 
 ### 4.2 二进制依赖（`dumpbin` 实测）
 
-- `BNet-Patcher.exe` 导入：`bcrypt.dll`、`COMCTL32.dll`、`SHELL32.dll`、`ole32.dll`、`OLEAUT32.dll`、`USER32.dll`、`GDI32.dll`、`ADVAPI32.dll`、`KERNEL32.dll` 和两个 WinRT API Set（`api-ms-win-core-winrt-l1-1-0.dll`、`api-ms-win-core-winrt-error-l1-1-1.dll`），以及本地 `Microsoft.WindowsAppRuntime.Bootstrap.dll`。
+- `BNet-Patcher.exe` 导入（加入账号切换后最新实测导入表）：`bcrypt.dll`、`CRYPT32.dll`（账号快照外层 DPAPI 信封）、`COMCTL32.dll`、`SHELL32.dll`、`ole32.dll`、`OLEAUT32.dll`、`USER32.dll`、`GDI32.dll`、`ADVAPI32.dll`、`KERNEL32.dll` 和两个 WinRT API Set（`api-ms-win-core-winrt-l1-1-0.dll`、`api-ms-win-core-winrt-error-l1-1-1.dll`），以及本地 `Microsoft.WindowsAppRuntime.Bootstrap.dll`。
 - **不导入** `MSVCP140.dll`、`VCRUNTIME140.dll`、`VCRUNTIME140_1.dll`（MSVC 运行库为静态 `/MT`）；**不导入** `Microsoft.UI.Xaml.dll`、`Microsoft.WindowsAppRuntime.dll`、`WebView2Loader.dll` 或任何 Frida/JS DLL。
 - `Microsoft.WindowsAppRuntime.Bootstrap.dll` 静态只依赖系统 API Set/UCRT，`Microsoft.WindowsAppRuntime.dll` 位于**延迟加载**段（实测 `dumpbin /imports` 的 delay load 段）。
 - 嵌入清单由 MSVC 链接器与 `ui/app.manifest` 合并生成（`mt -inputresource` 实测提取确认 `requestedExecutionLevel level="asInvoker" uiAccess="false"`、`dpiAwareness` = `PerMonitorV2`、`supportedOS` `{8e0f7a12-...}`），DPI 运行时实测 `GetAwarenessFromDpiAwarenessContext` 返回 `2` = `DPI_AWARENESS_PER_MONITOR_AWARE`。
@@ -307,7 +308,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 **2026-12-29 界面视觉现代化后的复测证据（最新结果）**：
 
 - **构建与 CTest**：`scripts/build.ps1 -Configuration Release` 分别在 `pwsh`（7.7.1）与 Windows PowerShell 5.1（`powershell.exe -File`）下通过构建前依赖检查、CMake/Ninja、官方 MSBuild C++ XAML targets 编译与 `StageWinUiApp`，MSBuild `/W4` **0 警告**，CTest **4/4** 通过。
-- **原生 `scripts/smoke-tray.ps1` 在本机 175% DPI 下的既有坐标限制（非本次回归）**：脚本写死 `SetWindowPos` 缩放到 `960x680` **物理像素**并断言误差 ≤4，而窗口最小拖动尺寸为 `720x480` **DIP**（`WM_GETMINMAXINFO` 的 `ptMinTrackSize` 对 `SetWindowPos` 同样生效）。本机窗口 DPI 为 168（175%），最小物理尺寸为 `1260x840`，因此原样脚本在 `960x680` 断言处报 `actual 1260x840`；核对未改动的 `HEAD` 常量与子类过程确认原版在同一显示器 DPI 下行为完全相同。
+- **原生 `scripts/smoke-tray.ps1` 在本机 175% DPI 下的既有坐标限制（非本次回归）**：脚本写死 `SetWindowPos` 缩放到 `960x680` **物理像素**并断言误差 ≤4，而当前窗口最小拖动尺寸为 `720x560` **DIP**（加入账号卡片前为 `720x480` DIP，`WM_GETMINMAXINFO` 的 `ptMinTrackSize` 对 `SetWindowPos` 同样生效）。本机窗口 DPI 为 168（175%），当前最小物理尺寸为 `1260x980`（此前为 `1260x840`），因此原样脚本在 `960x680` 断言处会因最小尺寸夹紧失败，需用下文 DPI 换算临时副本运行。
 - **按窗口 DPI 换算缩放尺寸的完整冒烟（仅在 Temp 临时副本中改测试尺寸与宿主 DPI 感知，仓库 `scripts/smoke-tray.ps1` 未改）**：临时副本将窄/宽目标尺寸改为按 `$windowDpi` 换算的 `900x560 DIP` 与 `1200x800 DIP` 物理像素，并在测试进程调用 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`（消除 `powershell.exe` 5.1 宿主自身 DPI 虚拟化对 `SetWindowPos` 的影响），随后执行 `smoke-tray.ps1 -RequireLocalBaseline`。在 **`pwsh` 与 Windows PowerShell 5.1** 下均完整通过：干净 7 文件目录、暂停态 gray/paused、不附加 Agent、托盘图标注册、原生标题栏含 `WS_THICKFRAME` 与 `WS_MAXIMIZEBOX`、DPI 感知为 PerMonitorV2（窗口 DPI 168）、托盘单击打开、`WM_CLOSE` 仅隐藏、第二实例退出码 0 并聚焦、菜单 `ID_OPEN`/`ID_TRAY_EXIT` 生效、菜单退出码 0 且无残留；UIA 在窄宽两个尺寸下均读到恰好 6 个表头（`Header_Product` 文本为“产品”、宽度均 >0 且不超出窗口右边界）和恰好 6 个产品行（`ProductRow_*`），变宽后 `Header_Status`/`Header_Error` 相对 X 显著右移；按钮集合恰好为 `LogsButton, PauseButton, RescanButton, StartupButton` 且名称不含“语言”；`AgentStatusText` 以 `Agent` 开头、`LastRefreshText` 非空、底部含“保护已暂停”；最小尺寸夹紧、`Run` 注册表前后不变。两次运行结束后残留 `BNet-Patcher` 进程均为 0。
 - **实机视觉截图核对**：在隔离临时目录以 `protection_enabled=false`（暂停、不附加 Agent）运行并设置内嵌图标后，通过 `PrintWindow(PW_RENDERFULLCONTENT)` 分别抓取浅色与暗色主题（暗色抓取在 `try/finally` 中临时切换 `AppsUseLightTheme` 并已复核恢复为 `1`，未改 `SystemUsesLightTheme`）在默认 `1040x700 DIP` 与最小宽度 `720 DIP` 下的真实窗口像素：浅色与暗色 Mica、卡片边框、Hero 徽章、胶囊与 CN 标签配色、暗色 `AccentButtonStyle` 浅蓝底深字（`TextOnAccentFillColorPrimaryBrush`）均对比清晰；最小宽度下 6 个产品全名、类型、CN、完整版本号与状态胶囊均无截断。
 - **只读 CLI 与二进制依赖**：`scripts/test-cli.ps1 -AgentPath 'C:\ProgramData\Battle.net\Agent\Agent.9922\Agent.exe'`（不带 `-RequireLocalBaseline`）在 `pwsh` 与 `powershell.exe` 5.1 下均通过（输出 `AgentVerified=True`，只读 `--scan`、非法参数拒绝、`--verify-agent` 签名校验均正常）；另对只读扫描结果复核 Titan 固定 10 语言全 `mask=3` 且不含 `itIT`、Retail 保留自身 11 语言。`dumpbin /dependents` 确认 EXE 导入 DLL 列表与下方 4.2 节完全一致，无动态 CRT、WebView2 或 Frida 依赖。
@@ -324,7 +325,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
   - 异步 `PostMessage` 模拟托盘左键单击能打开窗口；`WM_CLOSE` 只隐藏不退出；第二实例退出码为 `0` 且重新聚焦窗口；`PostMessage` 的菜单 `ID_OPEN (1001)` 和 `ID_TRAY_EXIT (1007)` 均能执行；
   - 实际 `SetWindowPos` 缩放到 `960x680` 和 `1360x900` 均精确生效；UIA 在两个尺寸下均读到 6 个列标题和 6 个产品行（含 `ProductRow_wow`、`ProductRow_wow_classic_titan` 等 AutomationId），6 个表头宽度均大于 0 且不超出窗口右边界；`Header_Status` 和 `Header_Error` 的相对 X 坐标随窗口变宽而显著右移（按比例列宽）；
   - 请求缩到 `300x200` 时被最小尺寸限制拦截；
-  - UIA 确认 4 个按钮恰好为预期控制器按钮、无包含“语言”字样的按钮，底部暂停提示可见；
+  - UIA 确认按钮集合恰好为当前固定的 6 个业务按钮（账号切换加入前记录为 4 个控制器按钮）、无包含“语言”字样的按钮，底部暂停提示与 `AccountFeedbackText` 可见；2026-12-29 账号切换后已在 `pwsh` 与 `powershell.exe` 5.1 下按 DPI 换算临时副本（`-RequireLocalBaseline`）复测通过，并额外通过未收录账号切换按钮禁用、收录弹窗打开与“取消”后不创建 `state/accounts` 的非破坏性 UIA 检查（详见 `13-account-switching.md` 第 6 节）；
   - 菜单退出在 10 秒内完成、退出码为 `0`，消息窗口销毁、无残留进程；
   - `Run` 注册表值测试前后完全不变，控制器未尝试任何 Agent 附加。
 

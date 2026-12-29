@@ -1,5 +1,6 @@
 #pragma once
 
+#include "accounts.hpp"
 #include "product.hpp"
 #include "settings.hpp"
 
@@ -33,6 +34,7 @@ struct AppSnapshot {
     bool exiting = false;
     OverallStatus overall = OverallStatus::Yellow;
     std::vector<ProductRuntimeStatus> products;
+    AccountSnapshotState accounts;
 };
 
 class Controller {
@@ -50,11 +52,22 @@ public:
     AppSnapshot snapshot() const;
     const std::filesystem::path& executableDirectory() const;
 
+    // Account switching operations (UI thread safe; switch runs on Controller worker thread).
+    bool requestAccountSwitch(const std::string& accountId);
+    AccountOpResult captureAccount(const std::string& accountId, const std::string& alias);
+    AccountOpResult capturePrimaryAccount();
+
 private:
     void run();
+    AccountOpResult runAccountCapture(bool primaryOnly, const std::string& accountId, const std::string& alias);
 
     std::filesystem::path executableDirectory_;
     Settings settings_;
+    AccountDeps accountDeps_;
+    std::atomic<bool> accountSwitchBusy_ = false;
+    std::mutex accountOpMutex_;
+    std::mutex accountRequestMutex_;
+    std::string pendingSwitchAccountId_;
     std::atomic<bool> stopping_ = false;
     std::atomic<bool> paused_ = false;
     std::atomic<bool> rescan_ = true;

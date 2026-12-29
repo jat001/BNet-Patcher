@@ -9,6 +9,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -161,14 +162,79 @@
             </Button>
         </StackPanel>
 
-        <Grid Grid.Row="3" MinHeight="22" VerticalAlignment="Center">
+        <Border Grid.Row="3" CornerRadius="8" Padding="16,10" BorderThickness="1"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            AutomationProperties.AutomationId="AccountCard">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" MinWidth="160" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Width="136">
+                        <TextBlock Text="战网账号" FontSize="14" FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="AccountPrimaryText" Text="当前默认：未知" FontSize="11"
+                            TextTrimming="CharacterEllipsis"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            AutomationProperties.AutomationId="AccountPrimaryText" />
+                    </StackPanel>
+
+                    <ComboBox x:Name="AccountComboBox" Grid.Column="1" MinHeight="32"
+                        VerticalAlignment="Center" HorizontalAlignment="Stretch"
+                        PlaceholderText="选择已保存的战网账号"
+                        AutomationProperties.AutomationId="AccountComboBox"
+                        AutomationProperties.Name="选择战网账号" />
+
+                    <Button x:Name="AccountSwitchButton" Grid.Column="2" MinHeight="32" Padding="12,4"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="AccountSwitchButton" AutomationProperties.Name="切换战网账号">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Path Width="14" Height="14" Stretch="Uniform"
+                                Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                Data="M6 3 L11 8 L6 13 M11 8 L2 8 M14 3 A6.5 6.5 0 1 1 14 13" />
+                            <TextBlock x:Name="AccountSwitchButtonLabel" Text="切换账号" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button x:Name="AccountCaptureButton" Grid.Column="3" MinHeight="32" Padding="12,4"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="AccountCaptureButton" AutomationProperties.Name="保存当前登录账号">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Path Width="14" Height="14" Stretch="Uniform"
+                                Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                Data="M8 2 L8 10 M5 7 L8 10 L11 7 M2 11 L2 13.5 C2 14.3 2.7 15 3.5 15 L12.5 15 C13.3 15 14 14.3 14 13.5 L14 11" />
+                            <TextBlock Text="保存当前账号" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <TextBlock x:Name="AccountFeedbackText" Grid.Row="1" FontSize="12" TextWrapping="Wrap"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Text="在战网登录并勾选“保持登录”后可保存当前账号凭据；切换账号将重启战网客户端，不读取密码。"
+                    AutomationProperties.AutomationId="AccountFeedbackText" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="4" MinHeight="22" VerticalAlignment="Center">
             <TextBlock Text="产品保护状态" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
             <TextBlock x:Name="ProductSummaryText" HorizontalAlignment="Right" VerticalAlignment="Center"
                 FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 AutomationProperties.AutomationId="ProductSummaryText" />
         </Grid>
 
-        <Border Grid.Row="4" CornerRadius="8" BorderThickness="1"
+        <Border Grid.Row="5" CornerRadius="8" BorderThickness="1"
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <Grid>
@@ -232,7 +298,7 @@
             </Grid>
         </Border>
 
-        <TextBlock Grid.Row="5" x:Name="FooterNoteText" FontSize="12" TextWrapping="Wrap"
+        <TextBlock Grid.Row="6" x:Name="FooterNoteText" FontSize="12" TextWrapping="Wrap"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
             AutomationProperties.AutomationId="FooterNoteText" />
     </Grid>

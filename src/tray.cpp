@@ -178,8 +178,18 @@ LRESULT TrayApp::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case ID_TRAY_RESCAN: if (callbacks_.rescan) callbacks_.rescan(); break;
         case ID_TRAY_PAUSE: if (callbacks_.togglePause) callbacks_.togglePause(); break;
         case ID_TRAY_STARTUP: if (callbacks_.toggleStartup) callbacks_.toggleStartup(); break;
+        case ID_TRAY_ACCOUNT_CAPTURE: if (callbacks_.captureCurrentAccount) callbacks_.captureCurrentAccount(); break;
         case ID_TRAY_EXIT: if (callbacks_.exitApplication) callbacks_.exitApplication(); break;
-        default: break;
+        default: {
+            const UINT commandId = LOWORD(wParam);
+            if (commandId >= ID_TRAY_ACCOUNT_SWITCH_BASE) {
+                const auto index = static_cast<std::size_t>(commandId - ID_TRAY_ACCOUNT_SWITCH_BASE);
+                if (index < menuAccountIds_.size() && callbacks_.switchAccount) {
+                    callbacks_.switchAccount(menuAccountIds_[index]);
+                }
+            }
+            break;
+        }
         }
         return 0;
     case WM_CLOSE:
@@ -250,6 +260,30 @@ void TrayApp::showMenu() {
     AppendMenuW(menu, MF_STRING, ID_TRAY_LOGS, L"打开日志目录");
     AppendMenuW(menu, MF_STRING, ID_TRAY_RESCAN, L"重新扫描");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    menuAccountIds_.clear();
+    const bool accountBusyNow = callbacks_.accountBusy && callbacks_.accountBusy();
+    if (HMENU accountMenu = CreatePopupMenu()) {
+        const auto items = callbacks_.accountItems
+            ? callbacks_.accountItems() : std::vector<TrayAccountItem>{};
+        for (const auto& item : items) {
+            if (menuAccountIds_.size() >= MAX_TRAY_ACCOUNT_ITEMS) break;
+            const UINT commandId = ID_TRAY_ACCOUNT_SWITCH_BASE + static_cast<UINT>(menuAccountIds_.size());
+            menuAccountIds_.push_back(item.accountId);
+            const UINT flags = MF_STRING | ((accountBusyNow || !item.canSwitch) ? MF_GRAYED : 0);
+            AppendMenuW(accountMenu, flags, commandId, widen(item.label).c_str());
+        }
+        if (menuAccountIds_.empty()) {
+            AppendMenuW(accountMenu, MF_GRAYED, 0, L"（未发现已保存账号）");
+        }
+        AppendMenuW(accountMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(accountMenu, MF_STRING | (accountBusyNow ? MF_GRAYED : 0),
+            ID_TRAY_ACCOUNT_CAPTURE, L"保存当前登录账号…");
+        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(accountMenu), L"切换战网账号")) {
+            DestroyMenu(accountMenu);
+        }
+    }
+
     AppendMenuW(menu, MF_STRING, ID_TRAY_PAUSE, paused ? L"恢复保护" : L"暂停保护");
     AppendMenuW(menu, MF_STRING | (startup ? MF_CHECKED : 0), ID_TRAY_STARTUP, L"登录 Windows 后启动");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

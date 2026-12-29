@@ -18,15 +18,20 @@ namespace winrt::BNetPatcher::implementation
     {
         constexpr UINT_PTR SUBCLASS_ID = 0x42504E55; // 'BPN U'
         constexpr int MIN_WIDTH_DIP = 720;
-        constexpr int MIN_HEIGHT_DIP = 480;
+        constexpr int MIN_HEIGHT_DIP = 560;
         constexpr int DEFAULT_WIDTH_DIP = 1040;
-        constexpr int DEFAULT_HEIGHT_DIP = 700;
+        constexpr int DEFAULT_HEIGHT_DIP = 790;
         constexpr double ROW_HORIZONTAL_PADDING = 30.0; // 16 left + 14 right on each row
 
         using winrt::Microsoft::UI::Xaml::Automation::AutomationProperties;
         using winrt::Microsoft::UI::Xaml::Controls::Border;
         using winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition;
+        using winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem;
+        using winrt::Microsoft::UI::Xaml::Controls::ContentDialog;
+        using winrt::Microsoft::UI::Xaml::Controls::ContentDialogButton;
         using winrt::Microsoft::UI::Xaml::Controls::Grid;
+        using winrt::Microsoft::UI::Xaml::Controls::StackPanel;
+        using winrt::Microsoft::UI::Xaml::Controls::TextBox;
         using winrt::Microsoft::UI::Xaml::Controls::TextBlock;
         using winrt::Microsoft::UI::Xaml::Controls::ToolTipService;
         using winrt::Microsoft::UI::Xaml::CornerRadius;
@@ -297,6 +302,33 @@ namespace winrt::BNetPatcher::implementation
             return host;
         }
 
+        std::wstring accountLabelBase(bnp::AccountItemStatus const& item)
+        {
+            return item.alias.empty()
+                ? bnp::widen(item.maskedLogin)
+                : bnp::widen(item.alias) + L" (" + bnp::widen(item.maskedLogin) + L")";
+        }
+
+        std::wstring accountComboLabel(bnp::AccountItemStatus const& item)
+        {
+            std::wstring text = accountLabelBase(item);
+            text += item.hasSnapshot ? L"  [已收录]" : L"  [未收录]";
+            if (!item.savedInConfig) text += L"（战网列表外）";
+            return text;
+        }
+
+        std::string tagToAccountId(winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem const& item)
+        {
+            if (!item) return {};
+            const auto tag = item.Tag();
+            if (!tag) return {};
+            try {
+                return bnp::narrow(winrt::unbox_value<winrt::hstring>(tag));
+            } catch (...) {
+                return {};
+            }
+        }
+
         std::wstring formatLastRefresh(std::string const& raw, std::wstring& tooltip)
         {
             tooltip.clear();
@@ -340,6 +372,7 @@ namespace winrt::BNetPatcher::implementation
         ProductScroll().SizeChanged([this](auto&&, auto&&) { syncHeaderWidth(); });
         RootGrid().ActualThemeChanged([this](auto&&, auto&&) {
             lastRenderSignature_.clear();
+            lastAccountListSignature_.clear();
             renderSnapshot();
         });
 
@@ -361,6 +394,8 @@ namespace winrt::BNetPatcher::implementation
                 renderSnapshot();
             }
         });
+        AccountSwitchButton().Click([this](auto&&, auto&&) { confirmSwitchSelectedAccount(); });
+        AccountCaptureButton().Click([this](auto&&, auto&&) { showCaptureAccountDialog(); });
 
         Activated([this](auto&&, auto&&) {
             if (!hostInitialized_) {
@@ -376,6 +411,11 @@ namespace winrt::BNetPatcher::implementation
         {
             timer_.Stop();
             timer_ = nullptr;
+        }
+        if (captureDialogOp_)
+        {
+            try { captureDialogOp_.Cancel(); } catch (...) {}
+            captureDialogOp_ = nullptr;
         }
         session_.reset();
         if (subclassAttached_ && hwnd_ && IsWindow(hwnd_))
@@ -528,6 +568,14 @@ namespace winrt::BNetPatcher::implementation
                 << L',' << bnp::widen(item.status) << L',' << bnp::widen(item.error)
                 << L',' << static_cast<int>(item.product.kind) << L',' << static_cast<int>(item.product.region);
         }
+        for (const auto& item : snap.accounts.accounts)
+        {
+            sig << L'@' << bnp::widen(item.id) << L',' << bnp::widen(item.alias) << L',' << bnp::widen(item.maskedLogin)
+                << item.hasSnapshot << item.savedInConfig << item.isPrimary << item.tokenPresentNow
+                << bnp::widen(item.updatedAt);
+        }
+        sig << L'~' << snap.accounts.busy << bnp::widen(snap.accounts.statusText)
+            << bnp::widen(snap.accounts.lastResultKind) << L'!' << bnp::widen(selectedAccountId());
         const auto signature = sig.str();
         if (signature == lastRenderSignature_) return;
         lastRenderSignature_ = signature;
@@ -723,5 +771,227 @@ namespace winrt::BNetPatcher::implementation
         }
         AutomationProperties::SetName(ProductRows(), std::to_wstring(total) + L" 个产品");
         syncHeaderWidth();
+        renderAccountCard(snap, dark);
+    }
+
+    std::string MainWindow::selectedAccountId()
+    {
+        if (!AccountComboBox()) return {};
+        const auto selected = AccountComboBox().SelectedItem();
+        if (!selected) return {};
+        const auto comboItem = selected.try_as<ComboBoxItem>();
+        return comboItem ? tagToAccountId(comboItem) : std::string{};
+    }
+
+    void MainWindow::renderAccountCard(bnp::AppSnapshot const& snap, bool dark)
+    {
+        const auto& acc = snap.accounts;
+        std::string desiredId = selectedAccountId();
+        const auto hasId = [&acc](const std::string& id) {
+            return std::any_of(acc.accounts.begin(), acc.accounts.end(),
+                [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
+        };
+        if (!hasId(desiredId))
+        {
+            desiredId.clear();
+            for (const auto& item : acc.accounts)
+            {
+                if (item.isPrimary) { desiredId = item.id; break; }
+            }
+            if (desiredId.empty() && !acc.accounts.empty()) desiredId = acc.accounts.front().id;
+        }
+
+        std::wostringstream listSig;
+        for (const auto& item : acc.accounts)
+        {
+            listSig << bnp::widen(item.id) << L',' << bnp::widen(item.alias) << L',' << bnp::widen(item.maskedLogin)
+                << item.hasSnapshot << item.savedInConfig << item.tokenPresentNow << L';';
+        }
+        if (listSig.str() != lastAccountListSignature_)
+        {
+            lastAccountListSignature_ = listSig.str();
+            updatingAccountCombo_ = true;
+            auto items = AccountComboBox().Items();
+            items.Clear();
+            int selectIndex = -1;
+            int index = 0;
+            for (const auto& item : acc.accounts)
+            {
+                ComboBoxItem option;
+                option.Content(winrt::box_value(winrt::hstring(accountComboLabel(item))));
+                option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
+                option.MinHeight(30);
+                AutomationProperties::SetName(option, winrt::hstring(accountLabelBase(item)));
+                items.Append(option);
+                if (item.id == desiredId) selectIndex = index;
+                ++index;
+            }
+            if (selectIndex < 0 && items.Size() > 0) selectIndex = 0;
+            AccountComboBox().SelectedIndex(selectIndex);
+            updatingAccountCombo_ = false;
+        }
+
+        const auto currentSelectedId = selectedAccountId();
+        const bnp::AccountItemStatus* selectedItem = nullptr;
+        const bnp::AccountItemStatus* primaryItem = nullptr;
+        for (const auto& item : acc.accounts)
+        {
+            if (item.id == currentSelectedId) selectedItem = &item;
+            if (item.isPrimary && !primaryItem) primaryItem = &item;
+        }
+
+        if (primaryItem)
+        {
+            const std::wstring primaryText = L"当前默认：" + (primaryItem->alias.empty()
+                ? bnp::widen(primaryItem->maskedLogin) : bnp::widen(primaryItem->alias));
+            AccountPrimaryText().Text(primaryText);
+            std::wstring tip = bnp::widen(primaryItem->maskedLogin);
+            tip += primaryItem->hasSnapshot ? L"（已收录凭据）" : L"（未收录凭据）";
+            setTooltip(AccountPrimaryText(), tip);
+        }
+        else
+        {
+            AccountPrimaryText().Text(L"当前默认：无记录");
+            setTooltip(AccountPrimaryText(), L"");
+        }
+
+        AccountSwitchButton().IsEnabled(!acc.busy && selectedItem && selectedItem->hasSnapshot);
+        AccountCaptureButton().IsEnabled(!acc.busy);
+        AccountSwitchButtonLabel().Text(acc.busy ? L"切换中…" : L"切换账号");
+
+        AccountFeedbackText().Text(bnp::widen(acc.statusText));
+        Color feedbackColor = dark ? Color{ 200, 255, 255, 255 } : Color{ 158, 0, 0, 0 };
+        if (acc.lastResultKind == "error") feedbackColor = toneFor(ToneKind::Red, dark).text;
+        else if (acc.lastResultKind == "warning") feedbackColor = toneFor(ToneKind::Amber, dark).text;
+        else if (acc.lastResultKind == "success") feedbackColor = toneFor(ToneKind::Green, dark).text;
+        AccountFeedbackText().Foreground(brush(feedbackColor));
+        setTooltip(AccountFeedbackText(), bnp::widen(acc.statusText));
+    }
+
+    void MainWindow::confirmSwitchSelectedAccount()
+    {
+        if (!session_ || !hwnd_) return;
+        const auto id = selectedAccountId();
+        const auto accounts = session_->snapshot().accounts.accounts;
+        const auto it = std::find_if(accounts.begin(), accounts.end(),
+            [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
+        if (it == accounts.end())
+        {
+            MessageBoxW(hwnd_, L"请先选择要切换的战网账号。", L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        if (!it->hasSnapshot)
+        {
+            MessageBoxW(hwnd_, L"该账号尚未收录凭据。请先在战网登录该账号并勾选“保持登录”，再点击“保存当前账号”。",
+                L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        const std::wstring label = it->alias.empty() ? bnp::widen(it->maskedLogin) : bnp::widen(it->alias);
+        const std::wstring prompt = L"确定切换到战网账号：" + label + L" ？\n\n"
+            L"将关闭并重启战网客户端并登录所选账号（不读取密码；有游戏运行时会自动拒绝切换）。\n是否继续？";
+        if (MessageBoxW(hwnd_, prompt.c_str(), L"BNet-Patcher - 切换战网账号",
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+        session_->requestAccountSwitch(id);
+        lastRenderSignature_.clear();
+        renderSnapshot();
+    }
+
+    void MainWindow::showCaptureAccountDialog()
+    {
+        if (!session_ || !hwnd_) return;
+        try
+        {
+            if (captureDialogOp_ &&
+                captureDialogOp_.Status() == winrt::Windows::Foundation::AsyncStatus::Started) return;
+        } catch (...) {}
+
+        const auto accounts = session_->snapshot().accounts.accounts;
+        if (accounts.empty())
+        {
+            MessageBoxW(hwnd_, L"未找到已保存的战网账号。请先在战网登录并勾选记住账号后再保存。",
+                L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+
+        ContentDialog dialog;
+        dialog.Title(winrt::box_value(L"保存当前登录账号凭据"));
+        dialog.PrimaryButtonText(L"保存凭据");
+        dialog.CloseButtonText(L"取消");
+        dialog.DefaultButton(ContentDialogButton::Primary);
+        try
+        {
+            dialog.XamlRoot(RootGrid().XamlRoot());
+            auto styleValue = winrt::Microsoft::UI::Xaml::Application::Current().Resources().Lookup(
+                winrt::box_value(L"DefaultContentDialogStyle"));
+            if (styleValue) dialog.Style(styleValue.as<winrt::Microsoft::UI::Xaml::Style>());
+        } catch (...) {}
+
+        StackPanel content;
+        content.Spacing(10);
+        content.MinWidth(380);
+
+        TextBlock info;
+        info.Text(L"请选择当前战网实际登录的账号进行归属。程序只保存战网本地已生成的加密登录凭据槽位（不解密、不读取密码），不会关闭战网。");
+        info.TextWrapping(TextWrapping::Wrap);
+        info.FontSize(13);
+        content.Children().Append(info);
+
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox accountPicker;
+        accountPicker.MinHeight(32);
+        accountPicker.HorizontalAlignment(HorizontalAlignment::Stretch);
+        AutomationProperties::SetAutomationId(accountPicker, L"AccountCaptureDialogCombo");
+
+        int preselect = -1;
+        const auto mainSelectedId = selectedAccountId();
+        for (std::size_t i = 0; i < accounts.size(); ++i)
+        {
+            const auto& item = accounts[i];
+            std::wstring label = bnp::widen(item.maskedLogin);
+            if (!item.alias.empty()) label += L"（" + bnp::widen(item.alias) + L"）";
+            label += item.tokenPresentNow ? L"  |  当前有令牌" : L"  |  当前无令牌";
+            ComboBoxItem option;
+            option.Content(winrt::box_value(winrt::hstring(label)));
+            option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
+            accountPicker.Items().Append(option);
+            if (item.id == mainSelectedId && preselect < 0) preselect = static_cast<int>(i);
+            if (item.isPrimary && preselect < 0) preselect = static_cast<int>(i);
+        }
+        if (preselect < 0) preselect = 0;
+
+        TextBox aliasBox;
+        aliasBox.Header(winrt::box_value(L"备注（可选）"));
+        aliasBox.PlaceholderText(L"如：主号、小号（仅保存在本机）");
+        aliasBox.MaxLength(32);
+
+        auto aliasAt = [accounts](int index) -> std::wstring {
+            if (index < 0 || static_cast<std::size_t>(index) >= accounts.size()) return {};
+            return bnp::widen(accounts[static_cast<std::size_t>(index)].alias);
+        };
+        aliasBox.Text(aliasAt(preselect));
+        accountPicker.SelectedIndex(preselect);
+        accountPicker.SelectionChanged([accountPicker, aliasBox, aliasAt](auto&&, auto&&) {
+            aliasBox.Text(aliasAt(accountPicker.SelectedIndex()));
+        });
+
+        content.Children().Append(accountPicker);
+        content.Children().Append(aliasBox);
+        dialog.Content(content);
+
+        dialog.PrimaryButtonClick([this, accountPicker, aliasBox, accounts](auto&&, auto&&) {
+            if (!session_) return;
+            const int index = accountPicker.SelectedIndex();
+            if (index < 0 || static_cast<std::size_t>(index) >= accounts.size()) return;
+            const auto& chosen = accounts[static_cast<std::size_t>(index)];
+            const std::string alias = bnp::narrow(aliasBox.Text());
+            const auto result = session_->captureAccount(chosen.id, alias);
+            lastRenderSignature_.clear();
+            renderSnapshot();
+            if (!result.ok && hwnd_) {
+                MessageBoxW(hwnd_, bnp::widen(result.message).c_str(),
+                    L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONWARNING);
+            }
+        });
+
+        captureDialogOp_ = dialog.ShowAsync();
     }
 }

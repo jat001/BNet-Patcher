@@ -22,6 +22,15 @@ constexpr UINT ID_TRAY_RESCAN = 1004;
 constexpr UINT ID_TRAY_PAUSE = 1005;
 constexpr UINT ID_TRAY_STARTUP = 1006;
 constexpr UINT ID_TRAY_EXIT = 1007;
+constexpr UINT ID_TRAY_ACCOUNT_CAPTURE = 1008;
+constexpr UINT ID_TRAY_ACCOUNT_SWITCH_BASE = 2000;
+constexpr std::size_t MAX_TRAY_ACCOUNT_ITEMS = 128;
+
+struct TrayAccountItem {
+    std::string accountId;
+    std::string label;
+    bool canSwitch = false;
+};
 
 struct TrayCallbacks {
     std::function<void()> showStatus;
@@ -34,6 +43,10 @@ struct TrayCallbacks {
     std::function<OverallStatus()> overallStatus;
     std::function<bool()> paused;
     std::function<bool()> launchAtLogin;
+    std::function<std::vector<TrayAccountItem>()> accountItems;
+    std::function<void(const std::string& accountId)> switchAccount;
+    std::function<void()> captureCurrentAccount;
+    std::function<bool()> accountBusy;
 };
 
 // Native Win32 tray icon and hidden message window. Runs on the WinUI UI thread so
@@ -69,6 +82,7 @@ private:
     bool trayAdded_ = false;
     bool shutdownDone_ = false;
     UINT taskbarCreatedMessage_ = 0;
+    std::vector<std::string> menuAccountIds_;
 };
 
 } // namespace bnp
