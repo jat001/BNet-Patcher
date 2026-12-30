@@ -331,6 +331,34 @@ bool saveIndex(const AccountDeps& deps, const std::vector<IndexEntry>& entries) 
     return writeTextAtomic(indexFilePath(deps), root.dump(2) + "\n");
 }
 
+bool isValidLowerHost(std::string_view s) {
+    if (s.size() < 4 || s.size() > 64) return false;
+    if (s.find('.') == std::string_view::npos) return false;
+    if (s.front() == '.' || s.back() == '.' || s.front() == '-' || s.back() == '-') return false;
+    if (s.find("..") != std::string_view::npos) return false;
+    for (const char c : s) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) return false;
+    }
+    return true;
+}
+
+std::string normalizeLoginEnvironment(std::string_view host) {
+    const auto lower = lowerAscii(trimAscii(host));
+    if (!isValidLowerHost(lower)) return {};
+    if (accountRegionFromEnvironment(lower).empty()) return {};
+    return lower;
+}
+
+std::string normalizeTassadarHost(std::string_view host) {
+    const auto lower = lowerAscii(trimAscii(host));
+    return isValidLowerHost(lower) ? lower : std::string{};
+}
+
+std::string orderedStringField(const ordered_json& obj, const char* key) {
+    if (!obj.is_object() || !obj.contains(key) || !obj[key].is_string()) return {};
+    return obj[key].get<std::string>();
+}
+
 struct SnapshotValue {
     std::string name;
     std::vector<std::uint8_t> bytes;
@@ -340,6 +368,8 @@ struct LoadedSnapshot {
     std::string loginName;
     std::string battleTag;
     std::string region;
+    std::string loginEnvironment; // Exact login environment host where this token belongs (optional on legacy files).
+    std::string loginTassadar;    // Matching Services.LastLoginTassadar host.
     std::uint64_t accountLo = 0;
     std::vector<SnapshotValue> values;
 };
@@ -373,6 +403,8 @@ bool loadProfileSnapshot(const AccountDeps& deps, const std::string& id, LoadedS
         loaded.loginName = loginName;
         loaded.battleTag = sanitizeUtf8Text(readStringField(json, "battle_tag"), 64);
         loaded.region = sanitizeUtf8Text(readStringField(json, "region"), 8);
+        loaded.loginEnvironment = normalizeLoginEnvironment(readStringField(json, "login_environment"));
+        loaded.loginTassadar = normalizeTassadarHost(readStringField(json, "login_tassadar"));
         if (json.contains("account_lo") && json["account_lo"].is_number_integer()) {
             const auto rawLo = json["account_lo"].get<std::int64_t>();
             if (rawLo > 0) loaded.accountLo = static_cast<std::uint64_t>(rawLo);
@@ -553,6 +585,97 @@ const BattleTagRecord* findRecordByLo(const std::vector<BattleTagRecord>& record
 
 AccountTokenVault* effectiveVault(const AccountDeps& deps);
 
+// Battle.net stores login environment routing in a top-level product-config section's Services object
+// (e.g. "5a61123b37cafce1".Services on this client family). Locate that Services object without hardcoding keys.
+const ordered_json* findServicesObject(const ordered_json& cfg) {
+    if (!cfg.is_object()) return nullptr;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& item : cfg.items()) {
+            if (!item.value().is_object()) continue;
+            if (!item.value().contains("Services") || !item.value()["Services"].is_object()) continue;
+            const auto& s = item.value()["Services"];
+            if (pass == 0) {
+                if (s.contains("LastLoginAddress") || s.contains("LastLoginRegion") ||
+                    s.contains("LastLoginTassadar")) {
+                    return &s;
+                }
+            } else {
+                return &s;
+            }
+        }
+    }
+    if (cfg.contains("Services") && cfg["Services"].is_object()) return &cfg["Services"];
+    return nullptr;
+}
+
+ordered_json* findMutableServicesObject(ordered_json& cfg, bool createIfMissing) {
+    if (!cfg.is_object()) return nullptr;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& item : cfg.items()) {
+            if (!item.value().is_object()) continue;
+            if (!item.value().contains("Services") || !item.value()["Services"].is_object()) continue;
+            auto& s = item.value()["Services"];
+            if (pass == 0) {
+                if (s.contains("LastLoginAddress") || s.contains("LastLoginRegion") ||
+                    s.contains("LastLoginTassadar")) {
+                    return &s;
+                }
+            } else {
+                return &s;
+            }
+        }
+    }
+    if (cfg.contains("Services") && cfg["Services"].is_object()) return &cfg["Services"];
+    if (!createIfMissing) return nullptr;
+    if (!cfg.contains("5a61123b37cafce1") || !cfg["5a61123b37cafce1"].is_object()) {
+        cfg["5a61123b37cafce1"] = ordered_json::object();
+    }
+    if (!cfg["5a61123b37cafce1"].contains("Services") || !cfg["5a61123b37cafce1"]["Services"].is_object()) {
+        cfg["5a61123b37cafce1"]["Services"] = ordered_json::object();
+    }
+    return &cfg["5a61123b37cafce1"]["Services"];
+}
+
+bool readConfigLoginEndpoint(const ordered_json& cfg, std::string& address, std::string& tassadar) {
+    address.clear();
+    tassadar.clear();
+    const auto* s = findServicesObject(cfg);
+    if (!s) return false;
+    address = normalizeLoginEnvironment(orderedStringField(*s, "LastLoginAddress"));
+    tassadar = normalizeTassadarHost(orderedStringField(*s, "LastLoginTassadar"));
+    return !address.empty();
+}
+
+std::string tassadarForEnvironment(std::string_view environment,
+                                   std::string_view configAddress, std::string_view configTassadar) {
+    const auto env = normalizeLoginEnvironment(environment);
+    const auto cfgAddr = normalizeLoginEnvironment(configAddress);
+    const auto cfgTass = normalizeTassadarHost(configTassadar);
+    if (!env.empty() && !cfgAddr.empty() && env == cfgAddr && !cfgTass.empty()) return cfgTass;
+    return accountTassadarForRegion(accountRegionFromEnvironment(env));
+}
+
+std::string resolveSnapshotLoginEnvironment(const LoadedSnapshot& snap,
+                                             const std::vector<BattleTagRecord>& records) {
+    if (const auto env = normalizeLoginEnvironment(snap.loginEnvironment); !env.empty()) return env;
+    if (snap.accountLo != 0) {
+        if (const auto* rec = findRecordByLo(records, snap.accountLo); rec && !rec->environment.empty()) {
+            if (const auto env = normalizeLoginEnvironment(rec->environment); !env.empty()) return env;
+        }
+    }
+    return normalizeLoginEnvironment(accountEnvironmentForRegion(snap.region));
+}
+
+bool hasTokenSlotForLogin(const AccountDeps& deps, const std::string& login) {
+    const auto canonical = canonicalAccountLogin(login);
+    if (canonical.empty()) return false;
+    const auto* vault = effectiveVault(deps);
+    for (const auto& name : candidateValueNamesForLogin(canonical)) {
+        if (vault->contains(name)) return true;
+    }
+    return false;
+}
+
 AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string& loginName,
     const std::string& valueName, const std::vector<std::uint8_t>& bytes, const CaptureOptions& options) {
     const auto id = accountIdForLogin(loginName);
@@ -617,6 +740,38 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
         }
     }
 
+    // Record the exact login environment that issued this token so cross-region switches (CN <-> KR/global)
+    // can restore Services.LastLoginAddress/Region/Tassadar consistently with the token itself.
+    std::string configEnv, configTassadar;
+    std::string cfgRaw;
+    ordered_json cfgJson;
+    if (readBattleNetConfigRaw(deps.paths, cfgRaw, cfgJson)) {
+        (void)readConfigLoginEndpoint(cfgJson, configEnv, configTassadar);
+    }
+    std::string boundEnv;
+    if (finalAccountLo != 0) {
+        if (const auto* rec = findRecordByLo(records, finalAccountLo); rec && !rec->environment.empty()) {
+            boundEnv = normalizeLoginEnvironment(rec->environment);
+        }
+    }
+    std::string finalLoginEnv;
+    std::string finalLoginTassadar;
+    if (!options.explicitBattleTag && hasExisting && !existing.loginEnvironment.empty()) {
+        // Silent/auto-refresh: a Battle.net account belongs to one login environment; never re-tag its
+        // token with a transient Services state left over from another environment.
+        finalLoginEnv = existing.loginEnvironment;
+        finalLoginTassadar = existing.loginTassadar;
+    } else {
+        if (!boundEnv.empty()) finalLoginEnv = boundEnv;
+        else if (!configEnv.empty()) finalLoginEnv = configEnv;
+        else if (hasExisting) finalLoginEnv = existing.loginEnvironment;
+        if (!finalLoginEnv.empty()) {
+            finalLoginTassadar = tassadarForEnvironment(finalLoginEnv, configEnv, configTassadar);
+            if (finalLoginTassadar.empty() && hasExisting && existing.loginEnvironment == finalLoginEnv) {
+                finalLoginTassadar = existing.loginTassadar;
+            }
+        }
+    }
     const auto timestamp = utcNow();
     ordered_json root = ordered_json::object();
     root["schema_version"] = 1;
@@ -624,6 +779,8 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     root["login_hash"] = sha256HexString(canonical);
     root["battle_tag"] = finalTag;
     root["region"] = finalRegion;
+    root["login_environment"] = finalLoginEnv;
+    root["login_tassadar"] = finalLoginTassadar;
     root["account_lo"] = finalAccountLo;
     root["captured_at"] = timestamp;
     root["values"] = ordered_json::array();
@@ -1059,6 +1216,24 @@ std::string accountRegionFromEnvironment(std::string_view environment) {
     return {};
 }
 
+std::string accountEnvironmentForRegion(std::string_view region) {
+    const auto lower = lowerAscii(trimAscii(region));
+    if (lower == "cn") return "cn.actual.battlenet.com.cn";
+    if (lower.size() == 2 && lower[0] >= 'a' && lower[0] <= 'z' && lower[1] >= 'a' && lower[1] <= 'z') {
+        return lower + ".actual.battle.net";
+    }
+    return {};
+}
+
+std::string accountTassadarForRegion(std::string_view region) {
+    const auto lower = lowerAscii(trimAscii(region));
+    if (lower == "cn") return "account.battlenet.com.cn";
+    if (lower.size() == 2 && lower[0] >= 'a' && lower[0] <= 'z' && lower[1] >= 'a' && lower[1] <= 'z') {
+        return "account.battle.net";
+    }
+    return {};
+}
+
 std::string accountDisplayLabel(const AccountItemStatus& item) {
     std::string label = item.login;
     std::string tagPart = item.battleTag;
@@ -1117,10 +1292,12 @@ AccountSnapshotState queryAccountState(const AccountDeps& deps) {
             return left.battleTag == right.battleTag && left.region == right.region && left.accountLo == right.accountLo;
         }), state.availableBattleTags.end());
 
-    if (const auto activeLo = inferActiveFromRecords(deps.paths, records)) {
-        if (const auto it = byLo.find(*activeLo); it != byLo.end()) {
-            state.primaryBattleTag = it->second->battleTag;
-            state.primaryRegion = accountRegionFromEnvironment(it->second->environment);
+    if (!state.primaryLogin.empty() && hasTokenSlotForLogin(deps, state.primaryLogin)) {
+        if (const auto activeLo = inferActiveFromRecords(deps.paths, records)) {
+            if (const auto it = byLo.find(*activeLo); it != byLo.end()) {
+                state.primaryBattleTag = it->second->battleTag;
+                state.primaryRegion = accountRegionFromEnvironment(it->second->environment);
+            }
         }
     }
 
@@ -1198,9 +1375,13 @@ BattleTagSuggestion suggestBattleTagForLogin(const AccountDeps& deps, const std:
         return result;
     }
 
-    if (const auto activeLo = inferActiveFromRecords(deps.paths, records)) {
-        if (const auto it = byLo.find(*activeLo); it != byLo.end()) {
-            return {it->second->battleTag, accountRegionFromEnvironment(it->second->environment), *activeLo};
+    // Only infer the active account's tag when this login actually holds a UnifiedAuth token slot;
+    // otherwise an email left over in SavedAccountNames from a failed login gets someone else's tag.
+    if (hasTokenSlotForLogin(deps, loginName)) {
+        if (const auto activeLo = inferActiveFromRecords(deps.paths, records)) {
+            if (const auto it = byLo.find(*activeLo); it != byLo.end()) {
+                return {it->second->battleTag, accountRegionFromEnvironment(it->second->environment), *activeLo};
+            }
         }
     }
     return {};
@@ -1260,6 +1441,25 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
         return {false, "config_not_found", "未找到可读取的 Battle.net.config，已取消切换，未做任何修改。"};
     }
 
+    // Resolve the token's owning login environment BEFORE closing Battle.net or touching anything.
+    // Switching a CN account while LastLoginAddress points at kr.actual.battle.net (or vice versa)
+    // makes Battle.net reject/delete the token (observed BLZBNTBGS80000023 -> DeleteToken).
+    const auto switchTagRecords = runQueryBattleTags(deps);
+    const std::string targetEnv = resolveSnapshotLoginEnvironment(targetSnapshot, switchTagRecords);
+    const std::string targetRegion = accountRegionFromEnvironment(targetEnv);
+    const std::string targetTassadar = tassadarForEnvironment(targetEnv,
+        targetSnapshot.loginEnvironment, targetSnapshot.loginTassadar);
+    if (targetEnv.empty() || targetRegion.empty() || targetTassadar.empty()) {
+        return {false, "target_region_unknown",
+            "无法确认目标账号的登录环境（国服或国际服），为避免跨服误登录导致令牌被清除已取消切换，未做任何修改。"
+            "请先在该账号所属战网环境正常登录一次并点击“保存当前账号”。"};
+    }
+    std::string prevEnv, prevTassadar;
+    (void)readConfigLoginEndpoint(configBefore, prevEnv, prevTassadar);
+    const bool crossRegion = accountRegionFromEnvironment(prevEnv) != targetRegion;
+    const std::string envLabel = targetRegion == "CN"
+        ? std::string("国服环境") : ("国际服 " + targetRegion + " 环境");
+
     bool battleNetWasRunning = false;
     if (!closeBattleNetIfRunning(hooks, battleNetWasRunning)) {
         return {false, "battlenet_close_failed",
@@ -1301,6 +1501,11 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
     }
     configOut["Client"]["SavedAccountNames"] = joinedNames;
     configOut["Client"]["AutoLogin"] = std::string("true");
+    if (ordered_json* services = findMutableServicesObject(configOut, true)) {
+        (*services)["LastLoginAddress"] = targetEnv;
+        (*services)["LastLoginRegion"] = targetRegion;
+        (*services)["LastLoginTassadar"] = targetTassadar;
+    }
 
     if (!writeTextAtomic(deps.paths.battleNetConfig, configOut.dump(4) + "\n")) {
         (void)writeTextAtomic(deps.paths.battleNetConfig, configBeforeRaw);
@@ -1333,13 +1538,15 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
 
     if (!launched) {
         return {false, "battlenet_launch_failed",
-            "已切换到账号 " + label + " 的配置与凭据，但战网启动失败，请手动启动战网客户端。"};
+            "已切换到账号 " + label + "（" + envLabel + "）的配置与凭据，但战网启动失败，请手动启动战网客户端。"};
     }
     if (cookieFailures > 0) {
         return {true, "switched_cookie_warning",
-            "已切换到账号 " + label + "，但部分旧会话缓存未清理；若战网未自动登录新账号，请在战网窗口确认。"};
+            "已切换到账号 " + label + "（" + envLabel + "），但部分旧会话缓存未清理；若战网未自动登录新账号，请在战网窗口确认。"};
     }
-    return {true, "switched", "已切换到账号 " + label + "，战网正在重启并登录。"};
+    return {true, "switched",
+        "已切换到账号 " + label + "（" + envLabel + "）" + (crossRegion ? "，已同步切换登录环境" : "") +
+        "，战网正在重启并登录。"};
 }
 
 } // namespace bnp

@@ -1,6 +1,6 @@
 # 战网账号切换：设计、实现与验收边界
 
-状态：2026-12-29 经用户确认加入并修订边界基线（见 `06-decisions.md` L 节与 `AGENTS.md` §2、§8），随后按用户二次反馈调整为：**界面显示完整邮箱（不脱敏）与 BattleTag、主切换列表只列已保存凭据的账号**。核心服务、Controller 集成、状态窗口账号卡片与托盘子菜单已实现；离线单元测试（含临时库真实 `winsqlite3` 读取）、全套 CTest 与双宿主真实 WinUI UIA 冒烟通过。**真实战网多账号往返免密切换尚未在用户实机登录流程中验收**（见第 6 节）。
+状态：2026-12-29 经用户确认加入并修订边界基线（见 `06-decisions.md` L 节与 `AGENTS.md` §2、§8），随后按用户反馈调整为：**界面显示完整邮箱（不脱敏）与 BattleTag、主切换列表只列已保存凭据的账号、保存弹窗默认归属战网当前登录账号 `primaryLogin`**；2026-12-30 依据实机 `BLZBNTBGS80000023` 失败复盘加入**国服与国际服登录环境路由（`Services` 三键）同步切换**。核心服务、Controller 集成、状态窗口账号卡片与托盘子菜单已实现；离线单元测试（含临时库真实 `winsqlite3` 读取与跨服往返模拟）、全套 CTest 与双宿主真实 WinUI UIA 冒烟通过。**真实战网多账号（含国服 ↔ 国际服）往返免密切换尚未在用户实机登录流程中验收**（见第 6 节）。
 
 ## 1. 本机与二进制实测事实（只读证据）
 
@@ -15,6 +15,7 @@
    - **值名算法已实证**：`Qt5 qHash(QString)`（MurmurHash2-32，`seed=0`、`m=0x5bd1e995`、`r=24`）作用于登录邮箱规范化（trim + 小写）后的 UTF-8 字节，格式化为 8 位大写 hex。本机 `Client.SavedAccountNames[0]` 按此算法计算出的值名与注册表 `UnifiedAuth` 下唯一非默认值名 `BE973AAD` **完全一致**。
    - 静态代码证据：`battle.net.dll` 中 `Software\Blizzard Entertainment\Battle.net\UnifiedAuth` 被三个相邻注册表令牌函数（保存 `0x102660b3`、读取 `0x10266360`、删除 `0x10266636` 引用）使用，对应 `"Failed to save/read/delete token from registry"`；`BattleNetLogin::DeleteToken()`（`0x102baf80`）内部调用该删除函数（`0x102665e0`）。
    - 字符串日志证实：`BattleNetLogin::Logout()`、`LoginController::onAutoLoginChanged(false)`、登录失败（`OnLoginFailed`）和区域切换都会调用 `DeleteToken()` 清除对应缓存令牌。原生战网点“登出”切号会删掉原账号槽位，这正是切回旧账号总要重新输密码的原因。
+   - **2026-12-30 实机证实（跨服误登录会触发删槽）**：在 KR 登录环境下切到国服账号 `jat001@…` 时，战网在 KR 门户报 `BLZBNTBGS80000023 (49) 登录时效已过期`，随后战网自身逻辑**删除了注册表里国服账号的 `BE973AAD` 槽位**（事后只读大小查询 `UnifiedAuth` 仅剩另一账号的 `A1E34DC3` 262 字节槽位，而本机快照 `bcc5080426fc7c58.dat` 内保存的 `BE973AAD` 262 字节密文仍完好）。本程序从不删除 `UnifiedAuth` 任何值。
 4. **BattleTag 与区域缓存（可用于展示昵称）**：
    - `%LOCALAPPDATA%\Battle.net\CachedData.db` 是**未加密 SQLite**（表 `login_cache` 含 `name, environment, battle_tag, account_id_hi, account_id_lo, connected_environments`）。实测：
      - `battle_tag` 列是真实 BattleTag（本机 11 行均形如 `Jat#数字`，前缀均为 `Jat`，数字后缀不同），`environment` 为 `cn.actual.battlenet.com.cn`（8 行）或 `kr.actual.battle.net`（3 行）。
@@ -22,8 +23,19 @@
      - `login_cache` 的 `account_id_lo` 与 `%LOCALAPPDATA%\Battle.net\Account\<lo>` 目录名及 `%APPDATA%\Battle.net\<hex>.config` 文件名的对应关系已验证：`<hex>` 是 `account_id_lo` 的**无补零小写十六进制**（如 `184410799` → `afde2af.config`），11 个 `.config` 文件名集合与 11 个 `account_id_lo` 的 hex 集合完全相等。
      - **如何关联当前活跃账号**：战网正常退出写配置时，当前活跃账号的 `<hex(lo)>.config` 与 `Battle.net.config` 修改时间仅相差 **1.1 毫秒**（实测第二名相差约 4.6 小时；次近 `account.db` 在 33 秒前）。因此用“与全局最新文件修改时间差 ≤ 5 秒”的窗口取唯一候选 `account_id_lo`，可在本机唯一确定当前/最近活跃账号及其 BattleTag。若窗口内有多个候选（如刚连续切换过两个账号）则判定为**歧义、不推断昵称**。
      - 使用 **Windows 10+ 系统自带 `winsqlite3.dll`**（`LoadLibraryExW` + `LOAD_LIBRARY_SEARCH_SYSTEM32`）以 `SQLITE_OPEN_READONLY`（`0x1`）+ `sqlite3_busy_timeout(300)` 读取 `CachedData.db`，只执行 `SELECT account_id_lo, battle_tag, environment FROM login_cache`（最多 2000 行）。Python ctypes 实测与 C++ 实测均确认：打开后数据库文件**内容与修改时间不变**，目录下**不会新增 `-wal`/`-shm` 文件**。不捆绑第三方 SQLite 库，不增加发布文件或导入依赖（运行时动态加载）。
-   - **凭据槽位与昵称标签的解耦原则**：读取/恢复哪个 `UnifiedAuth` 槽位，永远只取决于用户在弹窗确认的**完整邮箱的哈希值名**（严格校验 `hash8(email)`）。BattleTag 只是显示标签：预填来自“推断当前活跃账号 + `login_cache`”，弹窗提示用户与战网左上角核对并允许直接修改或下拉选择；即使昵称标签填错也只影响界面显示文字，绝不会导致读取或写入别的账号的令牌。
-5. **排除项（本功能一律不碰）**：
+   - **凭据槽位与昵称标签的解耦原则**：读取/恢复哪个 `UnifiedAuth` 槽位，永远只取决于用户在弹窗确认的**完整邮箱的哈希值名**（严格校验 `hash8(email)`）。BattleTag 只是显示标签：预填来自“推断当前活跃账号 + `login_cache`”，弹窗提示用户与战网左上角核对并允许直接修改或下拉选择；即使昵称标签填错也只影响界面显示文字，绝不会导致读取或写入别的账号的令牌。**注意**：昵称标签虽不决定读哪个令牌槽位，但若错绑了别的账号的 `accountLo` 并被用来推导登录环境，可能影响路由——因此路由环境**优先记录快照收录时的实际登录环境 `login_environment`**（见下条），不单独依赖昵称。
+
+5. **国服战网与国际服战网的登录环境路由（`Battle.net.config` `Services` 节）——互切关键**：
+   - 战网国服与国际服（KR/US/EU 等）**共用同一套客户端安装**（本机同为 `C:\Program Files (x86)\Battle.net\Battle.net.exe`、版本 `2.54.2.18141`），同一个 `login_cache` 同时存有国服（`environment = cn.actual.battlenet.com.cn`）和国际服（`kr.actual.battle.net`）的 `account_id_lo` 记录；客户端连哪个登录环境由 `Battle.net.config` 中顶层产品配置段（本机为 `5a61123b37cafce1`，内含 `Path = C:\Program Files (x86)\Battle.net`）下的 **`Services` 对象**决定。
+   - **实测证据（本程序 `backups/` 中 6 份切换前自动备份 + 当前配置全量 JSON diff）**：国服模式备份与 KR 模式配置相比，**整个文件只有三个字段不同**（其余含 `Games`、`Client.Language`、`LoginSettings` 完全一致）：
+
+     | `Services` 键 | 国服模式实测值 | 国际服（KR）实测值 |
+     |---|---|---|
+     | `LastLoginAddress`（登录环境地址，与 `login_cache.environment` 一致） | `cn.actual.battlenet.com.cn` | `kr.actual.battle.net` |
+     | `LastLoginRegion`（登录区域码） | `CN` | `KR` |
+     | `LastLoginTassadar`（认证网关地址） | `account.battlenet.com.cn` | `account.battle.net` |
+     两种模式下 `Client.Language` 均为 `"zhCN"`，`Client.LoginSettings` 均为 `{"AllowedRegions": "", "AllowedLocales": ""}`。截图中右侧繁体中文 `登入或註冊` 是 KR 门户返回的登录网页语言，并非由上述三个键之外的 `Language` 字段控制；因此切换时**只写这三个 `Services` 路由键**，不碰 `AllowedRegions`/`AllowedLocales`/`Language`。
+6. **排除项（本功能一律不碰）**：
    - `HKCU\...\Battle.net\Launch Options\<Game>\WEB_TOKEN`、`ACCOUNT`、`ACCOUNT_STATE`：游戏启动参数/短期令牌，绝不读写。
    - `%LOCALAPPDATA%\Battle.net\Account\<lo>\account.db`：AES-256 加密数据库（密钥在 `EncryptionKey\CacheDatabase` DPAPI 值中），只读其文件修改时间用于活跃度参考，**从不打开或解密内容**；绝不碰 `EncryptionKey`。
    - `%LOCALAPPDATA%\Battle.net\Logs\` 认证/客户端日志：本功能**不读取日志文件内容**。
@@ -49,7 +61,7 @@
 1. `state/accounts/<profileId>.dat`（DPAPI 外层信封加密的二进制文件）：
    - `profileId` = `sha256(canonicalLogin)` 的前 16 位小写 hex（文件名不含邮箱，且读取前严格校验 `^[0-9a-f]{16}$` 防路径穿越）。
    - 外层用当前 Windows 用户 `CryptProtectData`（`CRYPTPROTECT_UI_FORBIDDEN`，固定应用域 entropy `BNet-Patcher.AccountContainer.v1`）加密 JSON 包装。
-   - 包装内 JSON 含 `schema_version=1`、`login_name`（完整登录邮箱）、`login_hash`（`sha256(canonicalLogin)`）、`battle_tag`（昵称标签，可空）、`region`（如 `CN`/`KR`，可空）、`account_lo`（关联的 `account_id_lo`，未绑定时为 `0`）、`captured_at`、`values`（`[{name, data_b64}]`）。
+   - 包装内 JSON 含 `schema_version=1`（新增可选字段不 bump 版本，向后兼容）、`login_name`（完整登录邮箱）、`login_hash`（`sha256(canonicalLogin)`）、`battle_tag`（昵称标签，可空）、`region`（显示用区域如 `CN`/`KR`，可空）、**`login_environment`（该令牌所属的登录环境地址，即收录时 `login_cache` 绑定环境或当时 `Services.LastLoginAddress`，如 `cn.actual.battlenet.com.cn` / `kr.actual.battle.net`，旧快照可缺省）**、**`login_tassadar`（匹配的 `Services.LastLoginTassadar` 地址）**、`account_lo`（关联的 `account_id_lo`，未绑定时为 `0`）、`captured_at`、`values`（`[{name, data_b64}]`）。读取 `login_environment`/`login_tassadar` 时只接受合法小写主机名（`[a-z0-9.-]`、4–64 字符、含点且 `accountRegionFromEnvironment` 可识别），非法字符串清空处理。
    - **重要区分**：外层 `CryptUnprotectData` 只解开我们自己的 JSON 包装（为保护文件中的完整邮箱）；`UnifiedAuth` 的 blob 只是被 base64 编解码的原样字节，**从不解密其内容**，注册表写回的字节与战网原 blob 逐字节相同。
 2. `state/accounts/accounts.json`（明文索引，**不含完整邮箱、不含令牌字节**）：
    - `{ "schema_version": 1, "profiles": [{ id, alias, has_snapshot, updated_at, value_names }] }`。
@@ -65,12 +77,13 @@
 
 - 不后台静默猜测凭据归属。窗口“保存当前账号”弹出 `ContentDialog`：
   - **归属邮箱框**（可编辑 `ComboBox`，`AccountCaptureDialogCombo`）：下拉列出 `Client.SavedAccountNames`（战网已记住的完整邮箱）以及已保存档案中不在该列表的完整邮箱；也可直接键入完整邮箱。**初始值始终默认 `primaryLogin`（即 `SavedAccountNames[0]`，与主卡片只读“战网当前”和托盘“保存当前登录账号”完全一致）**；只有 `primaryLogin` 为空时才回退到第一个候选邮箱。**不取主切换下拉框当前选中的已保存目标账号**（2026-12-30 修正：该弹窗标题与语义都是“保存当前登录账号凭据”，此前优先取切换下拉框选中项导致战网已切到新账号 `B` 时下拉里还开着旧保存账号 `A`、弹窗却默认填 `A` 的不一致）。
-  - **BattleTag 框**（可编辑 `ComboBox`，`AccountCaptureTagCombo`）：标签为“BattleTag（请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：”，下拉列出本机 `login_cache` 中的全部 BattleTag 候选，也可手动输入。初始默认当前登录邮箱且 `primaryBattleTag` 非空时，直接预填主卡片“战网当前”所示的 `primaryBattleTag` / `primaryRegion`（保证卡片显示与弹窗默认值逐项一致）；无 `primaryBattleTag` 或后续切换邮箱下拉项时来自 `suggestBattleTagForLogin`：该邮箱已有保存昵称则优先用已有昵称，否则若有唯一活跃账号推断则预填推断的 BattleTag 与区域提示（`AccountCaptureTagHint`），两者都没有则留空。
+  - **BattleTag 框**（可编辑 `ComboBox`，`AccountCaptureTagCombo`）：标签为“BattleTag（请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：”，下拉列出本机 `login_cache` 中的全部 BattleTag 候选，也可手动输入。初始默认当前登录邮箱且 `primaryBattleTag` 非空时，直接预填主卡片“战网当前”所示的 `primaryBattleTag` / `primaryRegion`（保证卡片显示与弹窗默认值逐项一致）；无 `primaryBattleTag` 或后续切换邮箱下拉项时来自 `suggestBattleTagForLogin`：该邮箱已有保存昵称则优先用已有昵称，否则若有唯一活跃账号推断则预填推断的 BattleTag 与区域提示（`AccountCaptureTagHint`），两者都没有则留空。活跃推断分支额外要求该邮箱自身 `UnifiedAuth` 槽位仍存在（`contains` 只查大小），避免把别的登录中账号的昵称预填给一个已掉线的残留默认邮箱。
   - **预填写入时机（2026-12-30 修复）**：WinUI 3 可编辑 `ComboBox` 在模板加载/进入可视树时会用 `SelectedItem`（默认 `nullptr`）同步内部 `TextBox.Text`，因此在 `dialog.ShowAsync()` 之前单独给 `.Text` 赋的预填值会在弹窗打开时被清成空白，只有手动下拉选一项才出现。现改为在 `ContentDialog.Opened`（控件已完成加载）中执行初始预填，并由 `applyTagValue` 同时设置匹配的 `SelectedItem`（若在候选列表中）和 `.Text`；邮箱 `SelectionChanged` 同样走统一的 `applyLoginPrefill`（用 `CaptureDialogGuard` 抑制程序化赋值期间的重入与提示覆盖）。这样弹窗一打开输入框内就已填好 BattleTag，且下拉选择某项后能正确同步 `accountLo`。
   - **备注框**（`TextBox`）：预填该邮箱已有备注，可修改（UTF-8 清洗、去控制字符、最多 48 个 UTF-16 单元）。
   - 点“保存凭据”后调用 `captureAccountByLogin`（`explicitBattleTag=true`）：
     - `accountLo` 绑定规则：若用户点选了下拉项且文本未改动则使用该选项的 `accountLo`（核心仍会校验该 `accountLo` 对应记录与最终 `battleTag` 一致才绑定，不一致自动解绑）；否则传 `0` 让核心在 `login_cache` 中按最终 `battleTag` 精确查找——**恰好 1 条匹配**才自动绑定 `accountLo`（便于以后昵称变化自动刷新）；多条同名或找不到则保持 `accountLo=0`，只把用户填写的文字作为普通标签保存，绝不张冠李戴。
   - 托盘“保存当前登录账号…”则用原生确认框确认当前 `SavedAccountNames[0]` 完整邮箱并显示推断 BattleTag 供核对，确认后执行 `capturePrimaryAccountSnapshot`（自动附带推断出的 BattleTag 如有）。
+- **登录环境归属记录（`login_environment` / `login_tassadar`）**：显式收录时，`login_environment` 优先取已验证绑定 `accountLo` 在 `login_cache` 中的 `environment`（用户确认过 BattleTag 绑定），无绑定时取当前 `Battle.net.config` `Services.LastLoginAddress`；`login_tassadar` 在当前 `Services` 地址与 `login_environment` 相同时原样采用 `Services.LastLoginTassadar`（逐字保留客户端实测值），否则按区域推导（`CN` → `account.battlenet.com.cn`，非 CN 两字母区域 → `account.battle.net`）。切走时静默自动刷新（`explicitBattleTag=false`）若已有 `login_environment` 则**原样保留**不覆盖，防止配置里暂时残留的别的环境地址污染已存令牌的路由归属。
 - 核心收录步骤：
   1. 规范化并校验 `loginName`（trim、非空、3–254 字节、不含逗号与控制字符、合法 UTF-8）；非法报 `invalid_account_name`。
   2. 只查该账号的候选槽位值名（`hash8(canonicalLogin)` 及必要时 `hash8(trimmedRaw)`），读取存在的第一个合法 `REG_BINARY` 槽位（`1..8192` 字节）。
@@ -86,13 +99,22 @@
 1. **游戏守卫**：Toolhelp32 枚举进程检查 `wow.exe` / `wowt.exe` / `wowb.exe`；有游戏运行（或进程快照创建失败失败关闭）→ 立即返回 `game_running`，不关闭战网、不改任何文件或注册表。
 2. **读取目标快照**：`loadProfileSnapshot` 解密外层包装并校验 `schema_version`、`login_hash`、`accountIdForLogin(login_name)==profileId`、每个 `name` 都是 8 位大写 hex 且**属于该登录名的候选哈希值名集合**（防止跨账号槽位注入）、解码字节 `1..8192`。任一项失败 → `snapshot_missing`。
 3. **读取原配置**：读不到或 JSON 解析失败 → 直接中止，零修改。
-4. **关闭战网客户端**：找到所有 `Battle.net.exe` 进程，对其顶层窗口发 `WM_CLOSE` 等最多 10 秒 → 对未退出者再发 `WM_CLOSE` 等 5 秒 → `forceKill`（先 `OpenProcess` 再用 `QueryFullProcessImageNameW` 校验映像文件名确为 `Battle.net.exe` 才 `TerminateProcess`）再等 3 秒。仍退出不了 → `battlenet_close_failed`，未写配置/注册表/未删 Cookie。不主动强杀 Agent（交由战网/Agent 正常生命周期，Controller 已有 PID 变化自动 detach/reattach 逻辑）。
-5. **切走时自动刷新原账号**：原 `SavedAccountNames[0]` 存在且不是目标账号时，用 `CaptureOptions`（`explicitBattleTag=false`）尽力更新其快照（保留备注、保留已绑定昵称标签并从 `login_cache` 刷新昵称）；若原账号槽位已不存在则保留旧快照，刷新失败不阻断切换。
-6. **配置备份**：写 `backups/Battle.net.config.*.bak` 并读回比对原字节一致；失败 → 若战网原本在运行则重启原战网恢复现场，返回 `config_backup_failed`。
-7. **写客户端配置**：用 `nlohmann::ordered_json` 保留原结构与键序，仅把 `Client.SavedAccountNames` 改为目标 `trim` 后原名置首 + 其余不重复原名逗号连接，把 `Client.AutoLogin` 设为字符串 `"true"`，其余字段原样保留；以 UTF-8 无 BOM 原子写回。写失败 → 恢复原配置原文并尽量重启原战网，返回 `config_write_failed`。
-8. **恢复目标令牌槽位**：把快照内各值通过 `vault->write` 写回 `UnifiedAuth` 对应值名（不删其他值）。任一项失败 → 原子回滚 `Battle.net.config` 为原字节并尽量重启原战网，返回 `registry_write_failed`。
-9. **清理公共网页会话缓存**：仅删除 `%LOCALAPPDATA%\Battle.net\BrowserCaches\common\Network\` 下白名单 `Cookies`、`Cookies-journal`、`Cookies-wal`、`Cookies-shm`（检查存在性与属性，跳过目录和重解析点/符号链接，**从不读取内容、从不备份**）。个别文件删除失败返回 `switched_cookie_warning` 警告提示，不回滚已完成的切换。
-10. **启动战网**：解析 `Battle.net.exe` 路径（测试覆盖路径 → `Battle.net.config` 含 `Services`/`Client` 节的 `Path` 下存在的 `Battle.net.exe` 或 `Battle.net Launcher.exe` → `%ProgramFiles(x86)%\Battle.net\...`）并 `ShellExecuteW` 启动。启动失败返回 `battlenet_launch_failed` 提示手动启动。成功后 Controller 立即重新扫描 Agent 并自动重新附加语言保护。
+4. **解析目标登录环境（关闭战网前失败关闭，支持国服 ↔ 国际服互切）**：`resolveSnapshotLoginEnvironment` 按顺序取目标环境地址：
+   - 快照 `.dat` 里的 `login_environment`（非空且合法）；
+   - 快照绑定的 `account_lo` 在 `login_cache`（`runQueryBattleTags` 只读）里对应记录的 `environment`；
+   - 快照 `region` 推导（`CN` → `cn.actual.battlenet.com.cn`；`KR`/`US` 等两字母区域 → `<小写>.actual.battle.net`）。
+
+   目标 `LastLoginRegion` = `accountRegionFromEnvironment(targetEnv)`，`LastLoginTassadar` 取快照 `login_tassadar`（与 `targetEnv` 匹配时）或按区域推导。三者任一为空 → 返回 `target_region_unknown`：**不关闭战网、不改配置/注册表、不删 Cookie、不建备份，零副作用返回**。
+5. **关闭战网客户端**：找到所有 `Battle.net.exe` 进程，对其顶层窗口发 `WM_CLOSE` 等最多 10 秒 → 对未退出者再发 `WM_CLOSE` 等 5 秒 → `forceKill`（先 `OpenProcess` 再用 `QueryFullProcessImageNameW` 校验映像文件名确为 `Battle.net.exe` 才 `TerminateProcess`）再等 3 秒。仍退出不了 → `battlenet_close_failed`，未写配置/注册表/未删 Cookie。不主动强杀 Agent（交由战网/Agent 正常生命周期，Controller 已有 PID 变化自动 detach/reattach 逻辑）。
+6. **切走时自动刷新原账号**：原 `SavedAccountNames[0]` 存在且不是目标账号时，用 `CaptureOptions`（`explicitBattleTag=false`）尽力更新其快照（保留备注、保留已绑定昵称标签、保留已存 `login_environment` 并从 `login_cache` 刷新昵称）；若原账号槽位已不存在则保留旧快照，刷新失败不阻断切换。
+7. **配置备份**：写 `backups/Battle.net.config.*.bak` 并读回比对原字节一致；失败 → 若战网原本在运行则重启原战网恢复现场，返回 `config_backup_failed`。
+8. **写客户端配置**：用 `nlohmann::ordered_json` 保留原结构与键序：
+   - `Client.SavedAccountNames` 改为目标 `trim` 后原名置首 + 其余不重复原名逗号连接，`Client.AutoLogin` 设为字符串 `"true"`；
+   - 定位拥有 `Services` 的顶层配置段（优先 `Services` 里含 `LastLoginAddress`/`LastLoginRegion`/`LastLoginTassadar` 键的段，其次任何含 `Services` 对象的顶层段；都没有才使用 `5a61123b37cafce1` 段键创建），写入 `Services.LastLoginAddress = targetEnv`、`Services.LastLoginRegion = targetRegion`、`Services.LastLoginTassadar = targetTassadar`；
+   - 其余字段（含 `LoginSettings.AllowedRegions`、`AllowedLocales`、`Client.Language`、`Games` 等）原样保留，UTF-8 无 BOM 原子写回。写失败 → 恢复原配置原文并尽量重启原战网，返回 `config_write_failed`。
+9. **恢复目标令牌槽位**：把快照内各值通过 `vault->write` 写回 `UnifiedAuth` 对应值名（不删其他值）。任一项失败 → 原子回滚 `Battle.net.config` 为原字节（连同原 `Services` 三键一起回滚）并尽量重启原战网，返回 `registry_write_failed`。
+10. **清理公共网页会话缓存**：仅删除 `%LOCALAPPDATA%\Battle.net\BrowserCaches\common\Network\` 下白名单 `Cookies`、`Cookies-journal`、`Cookies-wal`、`Cookies-shm`（国服 `.battlenet.com.cn` 与国际服 `.battle.net` 的公共会话 Cookie 一并清除，避免旧区域门户会话抢占；检查属性，跳过目录和重解析点/符号链接，**从不读取内容、从不备份**；不动 `BrowserCaches\<lo>` 按账号目录与 `LocalPrefs.json`）。个别文件删除失败返回 `switched_cookie_warning` 警告提示，不回滚已完成的切换。
+11. **启动战网与提示**：解析 `Battle.net.exe` 路径并启动。成功提示带上目标环境标签（如 `（国服环境）` 或 `（国际服 KR 环境）`，跨服时再附 `已同步切换登录环境`）；启动失败返回 `battlenet_launch_failed` 提示手动启动。成功后 Controller 立即重新扫描 Agent 并自动重新附加语言保护。
 
 ### 3.3 切换后预期与限制
 
@@ -102,7 +124,7 @@
 ## 4. 界面与托盘细节
 
 - **状态窗口“战网账号”卡片**（位于操作按钮行下方、产品保护标题上方，圆角卡片）：
-  - 左侧“战网账号”标题 + `AccountPrimaryText`（只读 `战网当前：<完整邮箱>（推断 BattleTag）`；无 `SavedAccountNames` 时显示 `战网当前：未检测到`。悬停提示说明这来自战网配置文件的当前默认邮箱，**不是已保存凭据**，下方列表只显示已保存账号）。左栏宽 190 DIP 自动换行，确保完整邮箱与昵称可读。
+  - 左侧“战网账号”标题 + `AccountPrimaryText`（只读 `战网当前：<完整邮箱>（推断 BattleTag）`；无 `SavedAccountNames` 时显示 `战网当前：未检测到`。`primaryBattleTag`/`primaryRegion` 仅在 `primaryLogin` 自身的 `UnifiedAuth` 槽位仍存在（`contains` 查询）时才从最近活跃推断填入，若上次跨服登录失败导致槽位已被战网删除，则只显示邮箱不拼接其他账号的昵称。悬停提示说明这来自战网配置文件的当前默认邮箱，**不是已保存凭据**，下方列表只显示已保存账号）。左栏宽 190 DIP 自动换行，确保完整邮箱与昵称可读。
   - `AccountComboBox`：**只列出已保存凭据的账号**，项文本为 `accountDisplayLabel`（`<完整邮箱> [BattleTag 区域]`，有备注再附 ` - 备注`；若与战网当前默认邮箱一致再标 `（当前）`）。未保存过时为空列表，`PlaceholderText` 为“尚未保存可切换账号”。`Tag` 存 `accountId`，刷新列表时按 `accountId` 保留用户选中项，轮询不跳选中项。
   - `AccountSwitchButton`（“切换账号”）：仅当选中已保存账号且非 `busy` 时启用，文本在切换中变为“切换中…”。点击弹 `MB_YESNO | MB_DEFBUTTON2` 确认框（显示完整邮箱与昵称）后异步切换。
   - `AccountCaptureButton`（“保存当前账号”）：非 `busy` 时可用，点击弹出上述三栏 `ContentDialog`（`DefaultContentDialogStyle`）。所有子控件只 `Append` 一次（避免重复 `Append` 同一 XAML 元素抛 `0x800F1000`）。
@@ -128,6 +150,14 @@
    - **BattleTag 与推断**：无时间戳证据时不给建议昵称；单候选时间戳占优（第二名 60 秒前）时推断正确并映射区域；两候选均在 5 秒窗口内（歧义）时不推断、不强填昵称；确认昵称后按 `accountLo` 绑定且 `login_cache` 改名后自动刷新显示；同名多账号/跨区同名昵称不绑定 `accountLo` 只保留文字；`accountLo` 与标签不匹配时拒绝绑定；静默重收录保留已存昵称与绑定。
    - **真实 `winsqlite3` 读取器**：测试内用系统 `winsqlite3.dll` 在临时目录建真实 SQLite `CachedData.db`（含 `login_cache` 表与两行数据），让 `deps.queryBattleTags` 留空调用默认生产读取器，正确读出 2 个昵称/区域/`accountLo`，且读前后数据库字节完全一致；`Account/<lo>/account.db` 修改时间参与活跃度推断也通过。
    - 切换回归：游戏运行拒绝、无快照拒绝、A↔B 往返恢复与切走自动刷新、配置顺序与字段保留、备份逐字节一致、白名单 Cookie 只删指定文件且秘密内容不出现在任何状态文件中；备份失败/关闭失败/注册表写失败全部中止或回滚并重启原战网；DPAPI 篡改与跨账号伪造快照全部拒绝。
+   - **国服 ↔ 国际服互切回归（2026-12-30 新增）**：
+     - `accountEnvironmentForRegion`/`accountTassadarForRegion` 映射（`CN`/`kr`/`US`/非法输入）。
+     - 完整 `KR ↔ CN` 跨服往返：初始 CN 环境收录 A，切到 KR 环境收录 B，从 KR 切回 A 时 `Services` 三键变为 `cn.actual.battlenet.com.cn`/`CN`/`account.battlenet.com.cn` 并恢复 A 令牌，同时 Cookie 被清理、`CustomPreservedKey`/`Install` 等无关键保留；再从 CN 切到 B 时 `Services` 切回 `kr.actual.battle.net`/`KR`/`account.battle.net` 并恢复 B 令牌。
+     - 静默切走自动刷新保留 `login_environment`：在 `Services` 暂时为 KR 而 `SavedAccountNames[0]` 是 CN 账号 A 的错配状态下切走，A 刷新保存了 `tokenANew` 字节且之后切回 A 仍正确路由到 `cn.actual.battlenet.com.cn`。
+     - 旧版快照兼容：`.dat` 无 `login_environment` 字段时，分别按 `accountLo`（`login_cache` 可用）和 `region="CN"`（`login_cache` 为空）正确推导环境三键。
+     - `target_region_unknown` 失败关闭零副作用：无 `login_environment`/`region`/`accountLo` 信息的快照切换直接返回 `target_region_unknown`，断言进程关闭/启动钩子零调用、配置字节不变、注册表写次数为 0、Cookie 文件保留、备份目录未创建。
+     - `Services` 段定位不硬编码单一键名：段键改名为 `1111222233334444` 后切换只更新该段 `Services`，不额外创建 `5a61123b37cafce1` 段。
+     - 昵称防错配：`primaryLogin` 令牌槽位被移除（模拟登录失败被战网删槽）但 mtime 推断活跃账号为另一号时，`queryAccountState.primaryBattleTag`/`primaryRegion` 与 `suggestBattleTagForLogin` 均不配对另一号昵称，且 `vault.read` 调用次数保持为 0；补回槽位后控制组恢复显示。
 2. **全量构建与 CTest**：`pwsh -File scripts/build.ps1` 构建通过，5/5 CTest 全部通过。
 3. **真实 WinUI UIA 冒烟（双宿主）**：采用 `12-winui-migration.md` §6.3 的本机 175% DPI 临时副本尺寸换算方法，在 `pwsh` 7 与 `powershell.exe` 5.1 下均完整通过：
    - 原有断言全部通过（6 产品行、6 个 `Header_*`、6 个固定按钮集合、响应式列宽、单实例、最小尺寸夹紧、干净退出）。
@@ -136,7 +166,8 @@
    - **2026-12-30 默认归属当前账号回归（修复“弹窗默认邮箱不是战网当前账号”）**：用户实机反馈主卡片“战网当前”已是 `sunyuecn@…`（昵称 `Jat#31370`），但保存弹窗默认却是旧保存账号 `jat001@…`（昵称 `Jat#5740`）。原因是 `initialLogin` 曾被主切换下拉框的 `selectedAccountId()` 覆盖。去掉该覆盖、固定默认 `primaryLogin` 并让初始昵称优先取 `primaryBattleTag` 后，在双宿主 UIA 下于隔离副本中复刻该错配条件（`accounts.json` 含旧保存账号快照且主下拉框已有选中项，同时本机真实 `SavedAccountNames[0]` 哈希与旧快照 ID 不同）验证通过：固定 1.5 秒后读弹窗输入框，默认邮箱 SHA-256 前 16 hex 等于 `SavedAccountNames[0]` 的哈希（`emailIsPrimary=True`、`emailNotSavedSwitcher=True`、`emailMatchesCard=True`），预填昵称 `Jat#31370` 与主卡片 `AccountPrimaryText` 完全一致（`tagMatchesCard=True`）；0 保存账号的干净环境同样默认当前账号；点“取消”后 `state\accounts` 哈希零变化。全流程未在测试输出中打印邮箱明文。
    - 过程中通过 UIA 与用户实测共发现并修复了四个真实问题：一是 Controller 循环只刷 `.accounts` 向量漏刷 `primaryLogin` 等新字段导致首启显示“未检测到”；二是弹窗局部控件重复 `Append` 抛 `0x800F1000 Element is already the child of another element`；三是 `ShowAsync` 前给可编辑 `ComboBox.Text` 赋值被模板加载清空导致预填框空白；四是“保存当前账号”弹窗默认邮箱误取切换下拉框选中项而非当前登录 `primaryLogin`。均已修复并复测通过。
    - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；干净便携产物 `build/app/BNet-Patcher.exe` 已更新为最新构建（2026-12-30 起统一只输出到 `build/app/`，不再复制到 `build/` 根目录，也不再使用 `build/native/`）。若用户直接在 `build/app/` 运行并保存过账号快照，重新执行完整构建（`StageWinUiApp.cmake` 会整体重建 `build/app/`）前应先备份 `build/app/` 下的 `state/`、`backups/`、`logs/`、`settings.json` 并在构建后恢复。
-4. **体积**：最新干净发布目录 7 文件集合实测 **1,945,753 字节（约 1.856 MiB，7 个文件，`BNet-Patcher.exe` 1,371,136 字节）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
+   - **2026-12-30 跨服互切回归后的双宿主 UIA 冒烟（最新构建）**：在 `build/test-output` 隔离副本中运行，标准 `smoke-tray.ps1`（DPI 换算版）与账号卡片 UIA 检查在 `pwsh` 7 与 `powershell.exe` 5.1 下均通过：6 固定按钮、响应式列宽、单实例、干净退出；在含用户 2 个已保存快照且当前注册表缺失 `SavedAccountNames[0]` 槽位的真实状态下，主卡片只显示邮箱（无错配括号昵称，`cardTagConsistent=True`），打开保存弹窗默认邮箱与卡片 `primaryLogin` 一致（`emailInCard=True`），昵称预填为该账号自己快照里的 `Jat#5740`，点“取消”后 `state/accounts` 所有文件 SHA-256 与测试前完全一致，全程未打印邮箱明文。
+4. **体积**：最新干净发布目录 7 文件集合实测 **1,961,357 字节（约 1.870 MiB，7 个文件，`BNet-Patcher.exe` 1,386,496 字节）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
 
 ### 环境观察与未验收项（明确边界）
 
@@ -144,4 +175,7 @@
 - **未完成的真实验收（不得写成已通过）**：
   - 未在开发机上自动对用户真实账号点击“保存凭据”或“切换”（不擅自写真实 `UnifiedAuth` 槽位或重启用户战网）。
   - 仍需用户在正常使用时实机完成：账号 A 在战网登录并勾选“保持登录”→ 点“保存当前账号”核对邮箱与 BattleTag 后保存 → 在战网切换到账号 B 登录后同样保存 → 在应用里做 A/B 往返切换，确认免密进入战网、WoW 区域仍为 CN、语言选择/安装正常且语言保护在新 Agent 会话自动重新生效。
-  - 跨地区账号（如 CN 与 KR 账号同时切换）的表现受战网自身登录区域设置与账号归属约束；本功能不修改 `LastLoginRegion`、`AllowedRegions` 等区域配置。若服务器端令牌被吊销/过期，战网会按自身逻辑回到登录窗口要求手动验证，程序不循环重试。
+  - **国服 ↔ 国际服互切实机验收仍待用户在正常战网操作中确认（代码已实现同步 `Services` 三键，不得把单测/界面冒烟写成真实免密切换已通过）**：
+    - 代码现会在切换时同步写入 `Services.LastLoginAddress`/`LastLoginRegion`/`LastLoginTassadar` 与 `SavedAccountNames`/`AutoLogin`/`UnifiedAuth` 槽位并清理公共会话 Cookie，不再拿国服令牌去 KR 门户或反之；`AllowedRegions`/`AllowedLocales`/`Language` 保持原值。
+    - 针对本机当前已被上次失败切换影响的状态：注册表 `BE973AAD`（`jat001@…`）槽位已被战网删除，但快照 `bcc5080426fc7c58.dat` 里保存的 `BE973AAD` 密文仍在。用户可直接在应用里选 `jat001@qq.com` 切回国服测试：程序会把 `Services` 切到国服环境并恢复该快照令牌；如果该令牌因 2026-12-29 收录至今被服务器端过期/吊销而再次提示失效，请在战网用国服登录环境正常手动登录 `jat001@qq.com` 一次并点击一次“保存当前账号”更新快照，后续国服 ↔ 国际服往返切换即可使用新令牌。
+    - 若服务器端令牌过期、改密/改 MFA 或在别处登出导致令牌吊销，战网仍会按自身逻辑回到登录窗口并要求验证（登录失败会删除对应槽位），程序不做循环重试。跨服切换时游戏内可启动的产品与区域仍由战网账号授权和本机游戏安装区域决定，本程序不修改 `.build.info` 或游戏区域标签。

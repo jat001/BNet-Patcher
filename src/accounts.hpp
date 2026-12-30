@@ -39,7 +39,9 @@ struct AccountSnapshotState {
     std::vector<std::string> rememberedLogins;
     // Distinct BattleTags readable from Battle.net's local login_cache (for the capture picker).
     std::vector<AccountBattleTagOption> availableBattleTags;
-    // Read-only info about Battle.net's current default login (SavedAccountNames[0]) and inferred tag.
+    // Read-only info about Battle.net's current default login (SavedAccountNames[0]).
+    // primaryBattleTag is only set when primaryLogin still has a UnifiedAuth token slot present,
+    // so a stale SavedAccountNames[0] after a failed login is never paired with another account's tag.
     std::string primaryLogin;
     std::string primaryBattleTag;
     std::string primaryRegion;
@@ -126,6 +128,9 @@ std::string canonicalAccountLogin(std::string_view login);
 std::string unifiedAuthValueNameForLogin(std::string_view login); // 8 uppercase hex chars, or "" if invalid.
 std::string accountIdForLogin(std::string_view login);             // First 16 hex chars of sha256(canonical), or "".
 std::string accountRegionFromEnvironment(std::string_view environment); // e.g. cn.actual... -> "CN".
+// Login environment host (Services.LastLoginAddress) and Tassadar host for a region code ("CN" -> CN portal).
+std::string accountEnvironmentForRegion(std::string_view region);
+std::string accountTassadarForRegion(std::string_view region);
 std::string accountDisplayLabel(const AccountItemStatus& item);   // Full login + optional tag/alias.
 
 // Pure selection: given (accountLo, latestActivityTicks) pairs, return the unique account within

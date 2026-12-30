@@ -83,7 +83,7 @@ PTR/Beta 的只读跳过和全球版的正常跳过不视为错误，不应单�
 - 每个已识别产品：名称、CN/Global/PTR/Beta、已保护/只读/跳过/待刷新/错误。
 - 最近一次成功配置刷新时间。
 - 一条简短错误说明（如有）。
-- “战网账号”切换卡片：只显示完整邮箱（不脱敏）和可识别到的 BattleTag/区域，主下拉列表只包含已保存凭据的账号（未保存过时为空列表提示）；卡片左侧只读显示“战网当前”（来自 `Client.SavedAccountNames` 首位的完整邮箱及推断 BattleTag，明确标注不是已保存凭据）；切换账号按钮（带确认弹窗）、保存当前账号按钮（弹窗中可选战网已记住的邮箱或直接输入完整邮箱，并预填可修改的 BattleTag 供核对）与简短结果提示。
+- “战网账号”切换卡片：只显示完整邮箱（不脱敏）和可识别到的 BattleTag/区域，主下拉列表只包含已保存凭据的账号（未保存过时为空列表提示）；卡片左侧只读显示“战网当前”（来自 `Client.SavedAccountNames` 首位的完整邮箱；仅当该邮箱自身本地令牌槽位仍存在时附带推断 BattleTag，避免登录失败后拼错其他账号昵称，明确标注不是已保存凭据）；切换账号按钮（带确认弹窗）、保存当前账号按钮（弹窗默认邮箱为该“战网当前”邮箱，可选战网已记住的邮箱或直接输入完整邮箱，并预填可修改的 BattleTag 供核对）与简短结果提示（跨服切换时标明国服/国际服环境）。
 
 WinUI 3 状态窗口必须可调整大小，产品列表与账号卡片采用响应式列宽和 DPI 适配；不再使用固定尺寸、固定列宽布局。
 
@@ -137,7 +137,7 @@ signatures/
 - 默认只记录状态变化、产品 UID、语言代码、Agent 版本、错误码和脱敏路径；账号切换只记录 `profile_id` 与结果码，不记录完整邮箱、备注原文或凭据字节。
 - 不记录 HTTP Authorization、会话令牌、Cookie、WEB_TOKEN 或原始认证响应。
 - 账号凭据快照位于 EXE 目录 `state/accounts/`：快照文件外层用当前用户 DPAPI 信封（`CRYPTPROTECT_UI_FORBIDDEN`）加密保存完整登录名与凭据密文槽位；`accounts.json` 明文索引只含哈希 `id`、备注、值名和更新时间，不含完整邮箱明文；界面按用户要求显示完整邮箱，但日志不记邮箱。`Battle.net.config` 备份位于 `backups/`，仅含客户端配置，不含密码、令牌或 Cookie。允许用系统 `winsqlite3.dll` 只读 `CachedData.db` 的 `login_cache`（仅 `account_id_lo`/`battle_tag`/`environment` 三列）用于显示 BattleTag。
-- 账号切换仅在无 WoW 游戏运行时执行；切换关闭的是战网客户端 `Battle.net.exe`，不主动强杀 Agent 或游戏进程。
+- 账号切换仅在无 WoW 游戏运行时执行；切换关闭的是战网客户端 `Battle.net.exe`，不主动强杀 Agent 或游戏进程。支持国服战网与国际服战网互切：除 `Client.SavedAccountNames`/`Client.AutoLogin` 外仅同步写 `Services` 节的 `LastLoginAddress`/`LastLoginRegion`/`LastLoginTassadar` 三项登录环境路由键（其余含 `AllowedRegions`/`AllowedLocales`/`Language` 不动）；无法确认目标账号登录环境时返回 `target_region_unknown` 并在关闭战网前失败关闭、零修改。
 - 日志按大小轮转，保留数量可配置。
 - 原始 PCAP、ProcMon 文件和研究日志不属于正式程序输出。
 - 提供一键打开日志目录，但不提供“上传全部诊断”按钮。

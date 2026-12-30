@@ -255,6 +255,8 @@ struct Harness {
         clientSection["Path"] = root.generic_string() + "/Battle.net";
         nlohmann::json services = nlohmann::json::object();
         services["LastLoginRegion"] = "CN";
+        services["LastLoginAddress"] = "cn.actual.battlenet.com.cn";
+        services["LastLoginTassadar"] = "account.battlenet.com.cn";
         clientSection["Services"] = services;
         cfg["5a61123b37cafce1"] = clientSection;
         (void)bnp::writeTextAtomic(deps.paths.battleNetConfig, cfg.dump(2) + "\n");
@@ -670,6 +672,266 @@ void testBindingAndTamperResistance() {
     expectEq(crossSlot.code, std::string("snapshot_missing"), "snapshot referencing another account slot rejected");
 }
 
+std::string base64Test(const std::vector<std::uint8_t>& bytes) {
+    DWORD size = 0;
+    if (!CryptBinaryToStringA(bytes.data(), static_cast<DWORD>(bytes.size()),
+            CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size)) {
+        return {};
+    }
+    std::string out(size, '\0');
+    if (!CryptBinaryToStringA(bytes.data(), static_cast<DWORD>(bytes.size()),
+            CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, out.data(), &size)) {
+        return {};
+    }
+    out.resize(size);
+    return out;
+}
+
+void writeRawFile(const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
+    const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(f, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+        CloseHandle(f);
+    }
+}
+
+void setServicesEndpoint(bnp::AccountDeps& deps, const std::string& region,
+                         const std::string& address, const std::string& tassadar,
+                         const std::string& savedNames) {
+    nlohmann::ordered_json j;
+    const auto text = bnp::readTextFile(deps.paths.battleNetConfig).value_or("{}");
+    j = nlohmann::ordered_json::parse(text);
+    j["5a61123b37cafce1"]["Services"]["LastLoginRegion"] = region;
+    j["5a61123b37cafce1"]["Services"]["LastLoginAddress"] = address;
+    j["5a61123b37cafce1"]["Services"]["LastLoginTassadar"] = tassadar;
+    j["5a61123b37cafce1"]["Services"]["CustomPreservedKey"] = "KEEP_ME";
+    if (!savedNames.empty()) j["Client"]["SavedAccountNames"] = savedNames;
+    (void)bnp::writeTextAtomic(deps.paths.battleNetConfig, j.dump(4) + "\n");
+}
+
+nlohmann::json readConfigJsonForTest(const bnp::AccountDeps& deps) {
+    return nlohmann::json::parse(bnp::readTextFile(deps.paths.battleNetConfig).value_or("{}"));
+}
+
+void writeLegacySnapshotFile(const bnp::AccountDeps& deps, const std::string& login,
+                             const std::string& tokenName, const std::vector<std::uint8_t>& tokenBytes,
+                             const std::string& region, std::uint64_t accountLo) {
+    nlohmann::json obj = {
+        {"schema_version", 1},
+        {"login_name", login},
+        {"login_hash", sha256HexTest(bnp::canonicalAccountLogin(login))},
+        {"battle_tag", ""},
+        {"region", region},
+        {"account_lo", accountLo},
+        {"values", nlohmann::json::array({
+            nlohmann::json{{"name", tokenName}, {"data_b64", base64Test(tokenBytes)}}
+        })}
+    };
+    const auto id = bnp::accountIdForLogin(login);
+    const auto path = deps.paths.stateDir / (std::wstring(id.begin(), id.end()) + L".dat");
+    writeRawFile(path, craftDpapiEnvelope(obj));
+}
+
+void testCrossRegionSwitching() {
+    // Pure helpers.
+    expectEq(bnp::accountEnvironmentForRegion("CN"), std::string("cn.actual.battlenet.com.cn"), "CN env host");
+    expectEq(bnp::accountEnvironmentForRegion("kr"), std::string("kr.actual.battle.net"), "lowercase kr region env");
+    expectEq(bnp::accountEnvironmentForRegion("US"), std::string("us.actual.battle.net"), "US env host");
+    expectEq(bnp::accountEnvironmentForRegion("UNKNOWN"), std::string{}, "non-2-letter region env empty");
+    expectEq(bnp::accountTassadarForRegion("CN"), std::string("account.battlenet.com.cn"), "CN tassadar host");
+    expectEq(bnp::accountTassadarForRegion("KR"), std::string("account.battle.net"), "KR tassadar host");
+    expectEq(bnp::accountTassadarForRegion("bad"), std::string{}, "invalid tassadar region empty");
+
+    // 1) CN -> KR and KR -> CN switching updates Services routing and preserves unrelated keys.
+    {
+        Harness h("accounts_cross_region_roundtrip");
+        h.fakeTags = {
+            {111111, "CnTag#1111", "cn.actual.battlenet.com.cn"},
+            {333333, "KrTag#3333", "kr.actual.battle.net"},
+        };
+        setServicesEndpoint(h.deps, "CN", "cn.actual.battlenet.com.cn", "account.battlenet.com.cn", h.loginA + "," + h.loginB);
+
+        bnp::CaptureOptions optA;
+        optA.explicitBattleTag = true;
+        optA.battleTag = "CnTag#1111";
+        optA.accountLo = 111111;
+        check(bnp::captureAccountByLogin(h.deps, h.loginA, optA).ok, "capture CN account A");
+
+        // User logs KR account B in international environment (config Services now KR, B slot holds tokenB).
+        setServicesEndpoint(h.deps, "KR", "kr.actual.battle.net", "account.battle.net", h.loginB + "," + h.loginA);
+        bnp::CaptureOptions optB;
+        optB.explicitBattleTag = true;
+        optB.battleTag = "KrTag#3333";
+        optB.accountLo = 333333;
+        check(bnp::captureAccountByLogin(h.deps, h.loginB, optB).ok, "capture KR account B");
+
+        // Switch KR (current) -> CN (target A). Must rewrite Services to CN, not leave kr.actual.battle.net!
+        h.setupCookies();
+        const auto toCn = bnp::switchAccount(h.deps, h.idA);
+        check(toCn.ok && toCn.code == "switched", "cross-region KR -> CN switch succeeds");
+        const auto cnJson = readConfigJsonForTest(h.deps);
+        const auto& cnSvc = cnJson["5a61123b37cafce1"]["Services"];
+        expectEq(cnSvc["LastLoginAddress"].get<std::string>(), std::string("cn.actual.battlenet.com.cn"),
+            "Services.LastLoginAddress set to CN portal on KR -> CN switch");
+        expectEq(cnSvc["LastLoginRegion"].get<std::string>(), std::string("CN"), "Services.LastLoginRegion = CN");
+        expectEq(cnSvc["LastLoginTassadar"].get<std::string>(), std::string("account.battlenet.com.cn"),
+            "Services.LastLoginTassadar = CN tassadar");
+        expectEq(cnSvc["CustomPreservedKey"].get<std::string>(), std::string("KEEP_ME"), "other Services keys preserved");
+        expectEq(cnJson["Install"]["DefaultInstallPath"].get<std::string>(), std::string("D:/Games"), "top-level Install preserved");
+        expectEq(h.vault.values.at(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))), h.tokenAOld,
+            "CN token restored to CN slot");
+        check(!std::filesystem::exists(h.deps.paths.localCookieDir / L"Cookies"), "session cookies cleared on cross-region switch");
+
+        // Switch CN -> KR (target B): Services must move back to kr.actual.battle.net and restore KR token.
+        const auto toKr = bnp::switchAccount(h.deps, h.idB);
+        check(toKr.ok && toKr.code == "switched", "cross-region CN -> KR switch succeeds");
+        const auto krJson = readConfigJsonForTest(h.deps);
+        const auto& krSvc = krJson["5a61123b37cafce1"]["Services"];
+        expectEq(krSvc["LastLoginAddress"].get<std::string>(), std::string("kr.actual.battle.net"),
+            "Services.LastLoginAddress set to KR portal on CN -> KR switch");
+        expectEq(krSvc["LastLoginRegion"].get<std::string>(), std::string("KR"), "Services.LastLoginRegion = KR");
+        expectEq(krSvc["LastLoginTassadar"].get<std::string>(), std::string("account.battle.net"),
+            "Services.LastLoginTassadar = global tassadar");
+        expectEq(h.vault.values.at(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginB))), h.tokenB,
+            "KR token restored to KR slot");
+    }
+
+    // 2) Outgoing silent auto-refresh keeps the profile's own login environment even when config Services is transiently wrong.
+    {
+        Harness h("accounts_cross_region_autorefresh");
+        h.fakeTags = {
+            {111111, "CnTag#1111", "cn.actual.battlenet.com.cn"},
+            {333333, "KrTag#3333", "kr.actual.battle.net"},
+        };
+        setServicesEndpoint(h.deps, "CN", "cn.actual.battlenet.com.cn", "account.battlenet.com.cn", h.loginA + "," + h.loginB);
+        bnp::CaptureOptions optA;
+        optA.explicitBattleTag = true;
+        optA.battleTag = "CnTag#1111";
+        optA.accountLo = 111111;
+        (void)bnp::captureAccountByLogin(h.deps, h.loginA, optA);
+
+        setServicesEndpoint(h.deps, "KR", "kr.actual.battle.net", "account.battle.net", h.loginB + "," + h.loginA);
+        bnp::CaptureOptions optB;
+        optB.explicitBattleTag = true;
+        optB.battleTag = "KrTag#3333";
+        optB.accountLo = 333333;
+        (void)bnp::captureAccountByLogin(h.deps, h.loginB, optB);
+
+        // Corrupt transient state: SavedAccountNames[0] = A (CN), but config Services = KR, and A slot holds tokenANew.
+        setServicesEndpoint(h.deps, "KR", "kr.actual.battle.net", "account.battle.net", h.loginA + "," + h.loginB);
+        h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))] = h.tokenANew;
+
+        // Switch to B: outgoing A auto-refreshes token bytes (tokenANew) while config Services still says KR.
+        check(bnp::switchAccount(h.deps, h.idB).ok, "switch to B with transient KR config succeeds");
+        check(bnp::switchAccount(h.deps, h.idA).ok, "switch back to A afterwards succeeds");
+        const auto j = readConfigJsonForTest(h.deps);
+        expectEq(j["5a61123b37cafce1"]["Services"]["LastLoginAddress"].get<std::string>(),
+            std::string("cn.actual.battlenet.com.cn"),
+            "A snapshot kept CN login environment through silent refresh under KR config");
+        expectEq(h.vault.values.at(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))), h.tokenANew,
+            "A snapshot auto-refreshed token bytes preserved");
+    }
+
+    // 3) Legacy snapshots (no login_environment field) resolve via accountLo in login_cache or region fallback.
+    {
+        Harness h("accounts_legacy_kr_by_lo");
+        h.fakeTags = {{333333, "KrTag#3333", "kr.actual.battle.net"}};
+        writeLegacySnapshotFile(h.deps, h.loginB, bnp::unifiedAuthValueNameForLogin(h.loginB), h.tokenB, "", 333333);
+        const auto r = bnp::switchAccount(h.deps, h.idB);
+        check(r.ok, "legacy snapshot without login_environment but with accountLo switches");
+        const auto s = readConfigJsonForTest(h.deps)["5a61123b37cafce1"]["Services"];
+        expectEq(s["LastLoginAddress"].get<std::string>(), std::string("kr.actual.battle.net"),
+            "legacy snapshot resolves environment from login_cache accountLo");
+        expectEq(s["LastLoginRegion"].get<std::string>(), std::string("KR"), "legacy LastLoginRegion KR");
+    }
+    {
+        Harness h("accounts_legacy_cn_by_region");
+        h.fakeTags = {}; // login_cache unavailable: region fallback must still produce CN triplet.
+        writeLegacySnapshotFile(h.deps, h.loginB, bnp::unifiedAuthValueNameForLogin(h.loginB), h.tokenB, "CN", 0);
+        setServicesEndpoint(h.deps, "KR", "kr.actual.battle.net", "account.battle.net", h.loginA + "," + h.loginB);
+        const auto r = bnp::switchAccount(h.deps, h.idB);
+        check(r.ok, "legacy snapshot resolves environment from stored region CN");
+        const auto s = readConfigJsonForTest(h.deps)["5a61123b37cafce1"]["Services"];
+        expectEq(s["LastLoginAddress"].get<std::string>(), std::string("cn.actual.battlenet.com.cn"),
+            "legacy CN region maps to cn.actual.battlenet.com.cn");
+        expectEq(s["LastLoginTassadar"].get<std::string>(), std::string("account.battlenet.com.cn"),
+            "legacy CN region maps Tassadar to account.battlenet.com.cn");
+    }
+
+    // 4) Unknown endpoint fails closed BEFORE closing Battle.net, writing config/registry or deleting cookies.
+    {
+        Harness h("accounts_unknown_region_fail_closed");
+        h.fakeTags = {};
+        const auto nameC = bnp::unifiedAuthValueNameForLogin(h.loginC);
+        writeLegacySnapshotFile(h.deps, h.loginC, nameC, h.tokenB, "", 0);
+        setServicesEndpoint(h.deps, "KR", "kr.actual.battle.net", "account.battle.net", h.loginA + "," + h.loginC);
+        h.setupCookies();
+        const auto beforeCfg = h.configRaw();
+        h.vault.writeNames.clear();
+        h.events.clear();
+        const auto r = bnp::switchAccount(h.deps, h.idC);
+        expectEq(r.code, std::string("target_region_unknown"), "unknown region returns target_region_unknown");
+        check(!r.ok, "unknown region switch returns failure");
+        check(h.events.empty(), "unknown region does not close or launch Battle.net");
+        check(h.battleNetRunning, "Battle.net stays running on unknown region refusal");
+        expectEq(h.configRaw(), beforeCfg, "config byte-identical on unknown region refusal");
+        check(h.vault.writeNames.empty(), "no registry token writes on unknown region refusal");
+        check(std::filesystem::exists(h.deps.paths.localCookieDir / L"Cookies"), "cookies untouched on refusal");
+        check(!std::filesystem::exists(h.deps.paths.backupDir), "no backup directory created on pre-close refusal");
+    }
+
+    // 5) Services lookup follows the section that owns Services rather than hardcoding one section key.
+    {
+        Harness h("accounts_custom_section_key");
+        auto raw = bnp::readTextFile(h.deps.paths.battleNetConfig).value_or("{}");
+        auto j = nlohmann::json::parse(raw);
+        j["1111222233334444"] = j["5a61123b37cafce1"];
+        j.erase("5a61123b37cafce1");
+        (void)bnp::writeTextAtomic(h.deps.paths.battleNetConfig, j.dump(4) + "\n");
+        h.fakeTags = {{333333, "KrTag#3333", "kr.actual.battle.net"}};
+        bnp::CaptureOptions optB;
+        optB.explicitBattleTag = true;
+        optB.battleTag = "KrTag#3333";
+        optB.accountLo = 333333;
+        check(bnp::captureAccountByLogin(h.deps, h.loginB, optB).ok, "capture B under custom section key");
+        // Also put services key inside custom section with LastLoginAddress KR so it resolves B's KR endpoint.
+        check(bnp::switchAccount(h.deps, h.idB).ok, "switch B works with non-default section key");
+        const auto out = readConfigJsonForTest(h.deps);
+        check(!out.contains("5a61123b37cafce1"), "does not create extra 5a61123b37cafce1 section when another section owns Services");
+        expectEq(out["1111222233334444"]["Services"]["LastLoginAddress"].get<std::string>(),
+            std::string("kr.actual.battle.net"), "custom section Services updated with KR address");
+    }
+
+    // 6) primaryBattleTag and suggestBattleTag do not pair a tokenless stale primaryLogin with another account's tag.
+    {
+        Harness h("accounts_primary_tag_guard");
+        h.fakeTags = {
+            {111111, "PlayerA#1001", "cn.actual.battlenet.com.cn"},
+            {222222, "PlayerB#2002", "kr.actual.battle.net"},
+        };
+        writeProfileConfigFile(h.deps.paths, 222222, 0);
+        writeProfileConfigFile(h.deps.paths, 111111, -60);
+        h.vault.clearReadLog();
+        h.vault.values.erase(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA)));
+
+        const auto listed = bnp::queryAccountState(h.deps);
+        expectEq(listed.primaryLogin, h.loginA, "primaryLogin still reports SavedAccountNames[0]");
+        check(listed.primaryBattleTag.empty(), "primaryBattleTag not paired from another account when primary slot missing");
+        check(listed.primaryRegion.empty(), "primaryRegion empty when primary token slot missing");
+        const auto sugg = bnp::suggestBattleTagForLogin(h.deps, h.loginA);
+        check(sugg.battleTag.empty(), "suggestBattleTagForLogin does not guess active tag for tokenless email");
+        check(h.vault.readNames.empty(), "primary tag guard performs zero vault.read calls");
+
+        // Control: restore A's slot -> inference shown again.
+        h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))] = h.tokenAOld;
+        const auto listed2 = bnp::queryAccountState(h.deps);
+        expectEq(listed2.primaryBattleTag, std::string("PlayerB#2002"), "control: primaryBattleTag shown when slot present");
+        check(h.vault.readNames.empty(), "control: still zero vault.read calls");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -679,6 +941,7 @@ int main() {
     testProductionWinsqliteReaderOnTempDb();
     testSwitchFlow();
     testBindingAndTamperResistance();
+    testCrossRegionSwitching();
     if (failures) std::cerr << failures << " account test(s) failed\n";
     else std::cout << "All account switching core tests passed\n";
     return failures ? 1 : 0;
