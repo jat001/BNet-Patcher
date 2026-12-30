@@ -46,7 +46,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - 采用未打包、依赖共享 Windows App SDK Runtime 的部署方式，先固定 1.8；不采用自包含 WinUI。
 - 缺少 Runtime 时明确报错，不自动下载、安装或请求 UAC。
 - 原“零依赖单 EXE”目标修订为“小型应用目录 + 明确共享 Runtime 依赖”。经原型实测确认：x86 插件以同目录文件分发（不内嵌提取），签名包、XBF 和 PRI 均外置于程序目录（已允许的同目录交付选项）。
-- 应用自有目录以约 2–8 MiB 作为研究预算；官方 MSBuild C++ XAML targets 构建的 2026-12-23 迁移基线实测干净发布目录为 **1,636,073 字节（约 1.560 MiB）**（2026-12-29 界面视觉现代化并内嵌图标后约 1.586 MiB；2026-12-29 加入战网账号切换，2026-12-30 完成跨服环境同步、UI 生命周期崩溃加固与已保存账号删除后最新实测 **2,004,230 字节，约 1.911 MiB**，仍低于 2 MiB），包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
+- 应用自有目录以约 2–8 MiB 作为研究预算；官方 MSBuild C++ XAML targets 构建的 2026-12-23 迁移基线实测干净发布目录为 **1,636,073 字节（约 1.560 MiB）**（2026-12-29 界面视觉现代化并内嵌图标后约 1.586 MiB；2026-12-29 加入战网账号切换，2026-12-30 完成跨服环境同步、UI 生命周期崩溃加固与已保存账号删除（含卡片布局与选中项渲染修正）后最新实测 **2,002,600 字节，约 1.910 MiB**，仍低于 2 MiB），包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
 - WinUI XAML 构建编排只使用微软官方 MSBuild C++ XAML targets（官方 VC props 自动导入 `Microsoft.Windows.UI.Xaml.Cpp.targets`）；严禁恢复自写 `NativeXaml.targets` 或任何替代性的手写 XAML 挂接/包装 `.cpp` 生成编排。缺少官方 targets 时明确报错，推荐通过官方 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging` 按最小闭包安装（约 347 MiB 下载、不新增 Workload 和 C# 子组件；GUI“单个组件”备选 `.NET WinUI 应用开发工具` 会拉入约 8 GB 总空间预览的 C# 依赖），程序与构建脚本不得自行修改用户的 VS 安装。
 - 状态窗口的产品显示名与类型列采用战网官方目录 `zhCN` 现成中文译名（如 `魔兽世界`、`魔兽世界（经典怀旧服）`、`旧世经典服务器`、`泰坦重铸`、`《魔兽世界》：“无限”`、`公开测试服`、`Beta测试`），不自造括号名或英文类别名。
 

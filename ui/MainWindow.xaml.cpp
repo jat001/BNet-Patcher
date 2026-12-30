@@ -319,18 +319,6 @@ namespace winrt::BNetPatcher::implementation
             return std::string(value.substr(first, last - first + 1));
         }
 
-        std::string tagToAccountId(winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem const& item)
-        {
-            if (!item) return {};
-            const auto tag = item.Tag();
-            if (!tag) return {};
-            try {
-                return bnp::narrow(winrt::unbox_value<winrt::hstring>(tag));
-            } catch (...) {
-                return {};
-            }
-        }
-
         std::wstring formatLastRefresh(std::string const& raw, std::wstring& tooltip)
         {
             tooltip.clear();
@@ -996,11 +984,20 @@ namespace winrt::BNetPatcher::implementation
 
     std::string MainWindow::selectedAccountId()
     {
-        if (!AccountComboBox()) return {};
+        if (!session_ || !AccountComboBox()) return {};
         const auto selected = AccountComboBox().SelectedItem();
         if (!selected) return {};
-        const auto comboItem = selected.try_as<ComboBoxItem>();
-        return comboItem ? tagToAccountId(comboItem) : std::string{};
+        const auto labelText = selected.try_as<winrt::hstring>();
+        if (!labelText) return {};
+        // Items store plain label strings (data items, not UIElement containers): WinUI's selection box
+        // always renders string items reliably, whereas reusing/mutating ComboBoxItem UIElements in place
+        // can leave SelectionBoxContent visually blank while UIA still reports SelectedItem.
+        const auto accounts = session_->snapshot().accounts.accounts;
+        const std::wstring wanted = labelText->c_str();
+        const auto it = std::find_if(accounts.begin(), accounts.end(), [&wanted](const bnp::AccountItemStatus& item) {
+            return accountListLabel(item) == wanted;
+        });
+        return it == accounts.end() ? std::string{} : it->id;
     }
 
     void MainWindow::renderAccountCard(bnp::AppSnapshot const& snap, bool dark)
@@ -1036,39 +1033,39 @@ namespace winrt::BNetPatcher::implementation
             try
             {
                 auto items = AccountComboBox().Items();
-                if (items.Size() == acc.accounts.size())
+                // Store plain strings (data items) instead of ComboBoxItem UIElements so WinUI owns both the
+                // dropdown container generation and the selection-box content presentation.
+                while (items.Size() > acc.accounts.size())
                 {
-                    // Reuse ComboBoxItem containers in place (preserves focus, popup and item identities).
-                    for (std::size_t i = 0; i < acc.accounts.size(); ++i)
+                    items.RemoveAt(items.Size() - 1);
+                }
+                for (std::size_t i = 0; i < acc.accounts.size(); ++i)
+                {
+                    const auto label = winrt::box_value(winrt::hstring(accountListLabel(acc.accounts[i])));
+                    if (i < items.Size())
                     {
-                        const auto& item = acc.accounts[i];
-                        auto option = items.GetAt(static_cast<uint32_t>(i)).as<ComboBoxItem>();
-                        option.Content(winrt::box_value(winrt::hstring(accountListLabel(item))));
-                        option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
-                        option.MinHeight(30);
-                        AutomationProperties::SetName(option, winrt::hstring(bnp::widen(item.login)));
+                        items.SetAt(static_cast<uint32_t>(i), label);
+                    }
+                    else
+                    {
+                        items.Append(label);
                     }
                 }
-                else
-                {
-                    items.Clear();
-                    for (const auto& item : acc.accounts)
-                    {
-                        ComboBoxItem option;
-                        option.Content(winrt::box_value(winrt::hstring(accountListLabel(item))));
-                        option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
-                        option.MinHeight(30);
-                        AutomationProperties::SetName(option, winrt::hstring(bnp::widen(item.login)));
-                        items.Append(option);
-                    }
-                }
+
                 int selectIndex = -1;
                 for (std::size_t i = 0; i < acc.accounts.size(); ++i)
                 {
                     if (acc.accounts[i].id == desiredId) { selectIndex = static_cast<int>(i); break; }
                 }
                 if (selectIndex < 0 && items.Size() > 0) selectIndex = 0;
-                if (AccountComboBox().SelectedIndex() != selectIndex) AccountComboBox().SelectedIndex(selectIndex);
+                if (selectIndex >= 0)
+                {
+                    AccountComboBox().SelectedIndex(selectIndex);
+                }
+                else
+                {
+                    AccountComboBox().SelectedIndex(-1);
+                }
             }
             catch (...)
             {

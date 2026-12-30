@@ -40,7 +40,7 @@ x86 agent-hook-x86.dll（同目录原生插件，未改动）
 - 错误提示：无错误时完全 `Collapsed` 不占布局空间（原常驻 `InfoBar` 已移除）；有 `snap.error`（排除 `protection_paused_warning`）或开机启动错误时显示 `ErrorBanner`，内含 `ShortErrorText`（截断到 160 字符，悬停提示保留完整错误文本与开机启动详情），颜色按严重级别取红/黄语义色。
 - Agent 运行信息条：一张卡片内三栏加分隔细线——代理状态（状态圆点 `AgentStatusDot` + `AgentStatusText`，文本仍以 `Agent：` 开头）、版本号 `AgentVersionText`（无版本显示 `—`）、最近成功配置刷新 `LastRefreshText`（将控制器写入的 UTC ISO 时间 `YYYY-MM-DDTHH:MM:SSZ` 转换为本地时间 `YYYY-MM-DD HH:mm:ss` 显示，悬停提示保留 UTC 原文；无记录显示“暂无”）。
 - 窗口按钮固定为 7 个（2026-12-29 加入账号切换后为 6 个；2026-12-30 新增删除已保存账号后变为 7 个；视觉现代化初版曾为 4 个）：原有 4 个为重新扫描（`RescanButton`）、暂停/恢复保护（`PauseButton`，`AccentButtonStyle` 主按钮，图标与文字在暂停/恢复间切换，暂停前弹确认）、打开日志目录（`LogsButton`）、登录启动开关（`StartupButton`），位置不变；战网账号卡片内为切换账号（`AccountSwitchButton`）、删除所选已保存账号（`AccountDeleteButton`，2026-12-30 新增）和保存当前登录账号（`AccountCaptureButton`）三个按钮。七个按钮均带自绘矢量图标与显式 `AutomationProperties.Name`，UIA 按钮 AutomationId 集合恰好为 `AccountCaptureButton, AccountDeleteButton, AccountSwitchButton, LogsButton, PauseButton, RescanButton, StartupButton`（排序后），按钮名称不含“语言”，无语言安装、语言选择或更新按钮。
-- 战网账号卡片（`Grid.Row=3`，产品标题行与产品表卡片相应顺延至 Row 4 / Row 5 / 底部说明 Row 6；2026-12-30 加入删除后更新内部布局）：外层两列——左栏 `Width="190"` 跨两行显示“战网账号”标题与 `AccountPrimaryText`（只读“战网当前：<完整邮箱>（推断 BattleTag）”及说明性悬停提示，自动换行）；右栏上下两行——上行通栏宽 `AccountComboBox`（**只列出已保存凭据快照的账号**，下拉项为完整未脱敏邮箱 + 可选 `[BattleTag 区域]` 和备注、当前默认邮箱后缀 `（当前）`；未保存过时为空列表并显示 `尚未保存可切换账号` Placeholder；`Tag` 存 `accountId` 以在轮询刷新时保持选中项），下行水平 `StackPanel`（`Spacing="10"`）依次放 `AccountSwitchButton`（仅有已保存账号选中且非 busy 时启用）、`AccountDeleteButton`（有选中已保存账号且非 busy 时启用，点击经 `showModalBox` 二次确认后只删除本地快照与索引）与 `AccountCaptureButton`（弹出 `ContentDialog`）；最下方整行（跨两列）为结果反馈 `AccountFeedbackText`（按 success/warning/error 着色，不影响 `OverallStatus`）。该上下两行布局避免三个按钮与下拉框挤在同一行，保证最小窗口宽度 `720 DIP` 下按钮不横向溢出也不与下拉框重叠（双宿主 UIA 实测最小尺寸下最右按钮距窗口右缘仍有约 194 物理像素余量）。收录弹窗含可编辑 `ComboBox` `AccountCaptureDialogCombo`（战网已记住的完整邮箱候选 + 支持手动输入完整邮箱）、可编辑 `ComboBox` `AccountCaptureTagCombo`（本机 `login_cache` BattleTag 候选 + 支持手输）及区域提示 `AccountCaptureTagHint`、备注 `TextBox`；弹窗内控件均非 `Button` 控件类型，不进入 UIA `Button` 集合断言。窗口默认尺寸为 `1040x790 DIP`，最小尺寸为 `720x560 DIP`；产品表仍占 `*` 弹性行，`ColumnHeaderGrid` 在卡片固定表头区不随滚动压缩，`ProductRow_*` 命名空间不与账号控件重叠。
+- 战网账号卡片（`Grid.Row=3`，产品标题行与产品表卡片相应顺延至 Row 4 / Row 5 / 底部说明 Row 6；2026-12-30 修正布局与下拉项数据类型后）：内部为**平铺的 3 行 × 2 列 `Grid`**（`RowSpacing="8" ColumnSpacing="12"`，行定义 3 个 `Auto`，列定义 `Auto` + `*` MinWidth 180）——左栏 `StackPanel`（`Width="190"`，垂直居中）位于 `Row=0` 并 `RowSpan="2"`（只占第 0–1 行），放“战网账号”标题与 `AccountPrimaryText`（只读“战网当前：<完整邮箱>（推断 BattleTag）”及说明性悬停提示，自动换行）；第 1 列第 0 行（`Grid.Column="1" Grid.Row="0"`）放通栏宽 `AccountComboBox`（**只列出已保存凭据快照的账号**，`Items` 直接存放纯字符串 `hstring` 标签而非 `ComboBoxItem` 控件：文本为完整未脱敏邮箱 + 可选 `[BattleTag 区域]` 和备注、当前默认邮箱后缀 `（当前）`；未保存过时为空列表并显示 `尚未保存可切换账号` Placeholder；`selectedAccountId()` 用选中字符串匹配 `accountListLabel` 反查 `accountId` 以在轮询刷新时保持选中项，避免 UIElement 容器原地改 `Content` 导致选择框视觉空白）；第 1 列第 1 行（`Grid.Row="1"`）放水平 `StackPanel`（`Spacing="10"`，`HorizontalAlignment="Left"`）依次放 `AccountSwitchButton`（仅有已保存账号选中且非 busy 时启用）、`AccountDeleteButton`（有选中已保存账号且非 busy 时启用，点击经 `showModalBox` 二次确认后只删除本地快照与索引）与 `AccountCaptureButton`（弹出 `ContentDialog`）；**第 2 行（`Grid.Row="2"`）**整行跨两列（`Grid.Column="0" Grid.ColumnSpan="2"`）放 `AccountFeedbackText`（按 success/warning/error 着色，不影响 `OverallStatus`；初始/空闲文案由 `queryAccountState` 按已保存数量给出“已保存 N 个可切换账号…”或“尚未保存可切换账号…”，Controller 轮询仅在 `lastResultKind`/`lastResultTime` 非空即存在操作反馈结果时保留原结果提示）。左栏跨第 0–1 行而反馈文字独占第 2 行，彻底消除早期版本反馈文字与左栏/按钮同占第 1 行造成的叠字问题；上下分区布局保证最小窗口宽度 `720 DIP` 下按钮不横向溢出也不与下拉框重叠（双宿主实测最小尺寸下最右按钮距窗口右缘仍有余量，15 组控件两两矩形零重叠且已通过真实截图人工看图核对）。收录弹窗含可编辑 `ComboBox` `AccountCaptureDialogCombo`（战网已记住的完整邮箱候选 + 支持手动输入完整邮箱）、可编辑 `ComboBox` `AccountCaptureTagCombo`（本机 `login_cache` BattleTag 候选 + 支持手输）及区域提示 `AccountCaptureTagHint`、备注 `TextBox`；弹窗内控件均非 `Button` 控件类型，不进入 UIA `Button` 集合断言。窗口默认尺寸为 `1040x790 DIP`，最小尺寸为 `720x560 DIP`；产品表仍占 `*` 弹性行，`ColumnHeaderGrid` 在卡片固定表头区不随滚动压缩，`ProductRow_*` 命名空间不与账号控件重叠。
 - 产品表：上方“产品保护状态”标题 + 右侧统计 `ProductSummaryText`（如 `共 6 个产品` / `已保护 2 / 共 6 个产品`）；圆角卡片内 6 列（产品、类型、区域、版本、状态、简短错误），6 个 `Header_*` AutomationId 与表头文本保持不变。列宽为星号比例 `26 / 12 / 7 / 12.5 / 17 / 25.5`、`ColumnSpacing=10`，表头宽度与 `ProductRows` 视口精确同步（扣除两侧 16/14 内边距），随窗口等比缩放、最小宽度 720 DIP 下本机 6 个产品名称/类型/版本/胶囊均完整显示。
 - 行样式与单元格：行最小高 44 DIP、行间细分隔线（末行无分隔线）、指针悬停淡色高亮（`weak_ref` 避免事件循环引用）；产品名 SemiBold 主色，类型/版本为次级色；区域列 `CN` 显示蓝色圆角标签芯片（其余 `Global`/`Unknown` 仍为 `regionName` 原文文本）；状态列为“状态圆点 + 简短状态文字”胶囊（如 `已保护`/`等待读取`/`全球版跳过`/`已暂停`/`错误`，完整 `productStatusLabel` 原文写入 UIA `Name` 与悬停提示，不截断无障碍信息）；简短错误非空时红色显示、为空显示 `—`，悬停提示保留完整错误。列表为空时显示引导提示 `EmptyProductsText`（不使用 `ProductRow_*` AutomationId）。
 - 暂停时底部 `FooterNoteText` 明确提示“保护已暂停：后续战网更新可能重新应用官方语言限制……”；正常时说明语言安装、移除及文本/语音选择由战网管理，全球版和 PTR/Beta 不被修改。
@@ -200,28 +200,28 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 4. 实测体积与依赖
 
-### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，含 2026-12-30 已保存账号删除功能后实测体积）
+### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，含 2026-12-30 删除卡片视觉修正后实测体积）
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,427,968 |
+| `BNet-Patcher.exe` | 1,426,432 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
-| `MainWindow.xbf` | 11,403 |
-| `BNet-Patcher.pri` | 12,976 |
+| `MainWindow.xbf` | 11,357 |
+| `BNet-Patcher.pri` | 12,928 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **2,004,230（约 1.911 MiB / 1,957.26 KiB）** |
+| **合计（7 个文件，2 个目录）** | **2,002,600（约 1.910 MiB / 1,955.66 KiB）** |
 
 其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest`、内嵌品牌图标 `app.ico`、账号切换（含跨服环境同步与删除已保存快照）与 UI 生命周期加固后实测）：
 
-- 核心 EXE + x86 插件 = `1,576,448` 字节（约 1.503 MiB）。
-- PRI + XBF 合计 `25,071` 字节（约 24.48 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
+- 核心 EXE + x86 插件 = `1,574,912` 字节（约 1.502 MiB）。
+- PRI + XBF 合计 `24,977` 字节（约 24.39 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录；BattleTag 读取使用 Windows 10+ 系统自带 `winsqlite3.dll` 运行时动态加载，不捆绑 SQLite 库或 DLL。
 - 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.92%**。
 - 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与索引（同样属于运行时生成数据）。**注意：`build/app/` 是由构建系统拥有的暂存目录，`StageWinUiApp.cmake` 每次暂存都会整体重建它（且运行中的 `build/app/BNet-Patcher.exe` 会导致重建复制失败）**；需要长期运行或保存账号快照时请把 `build/app/` 复制到其他目录使用，构建前先退出运行中的实例。仓库内测试脚本一律复制 `build/app/` 到 `build/test-output/` 下运行（含 `test-cli.ps1`，因 `--scan` 也会在 EXE 目录生成默认 `settings.json`），不直接执行 `build/app/` 内的 EXE。
 
-研究预算 `2–8 MiB` 为估算区间，最新实测 `2,004,230` 字节（约 `1.911 MiB`）仍低于 2 MiB（`2,097,152` 字节）、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；跨服环境同步后、UI 生命周期加固前为 1,961,357 字节 / 约 1.870 MiB；UI 生命周期加固后、删除功能前为 1,991,565 字节 / 约 1.899 MiB，仅作历史记录。）
+研究预算 `2–8 MiB` 为估算区间，最新实测 `2,002,600` 字节（约 `1.910 MiB`）仍低于 2 MiB（`2,097,152` 字节）、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；跨服环境同步后、UI 生命周期加固前为 1,961,357 字节 / 约 1.870 MiB；UI 生命周期加固后、删除功能前为 1,991,565 字节 / 约 1.899 MiB；删除功能初版提交 `673fbd5` 为 2,004,230 字节 / 约 1.911 MiB（该版卡片存在反馈文字同格重叠，已由后续修正提交取代），仅作历史记录。）
 
 ### 4.2 二进制依赖（`dumpbin` 实测）
 

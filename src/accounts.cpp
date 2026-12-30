@@ -1349,6 +1349,10 @@ AccountSnapshotState queryAccountState(const AccountDeps& deps) {
         return left.id < right.id;
     });
     state.accounts = std::move(items);
+    if (!state.accounts.empty()) {
+        state.statusText = "已保存 " + std::to_string(state.accounts.size()) +
+            " 个可切换账号。选择账号后点击“切换账号”；“删除所选”只移除本地保存的凭据快照。";
+    }
     return state;
 }
 
@@ -1440,6 +1444,15 @@ AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string
         return {false, "snapshot_not_found", "该账号不在已保存凭据列表中（可能已被删除），列表已刷新。"};
     }
 
+    std::string label = "该账号";
+    if (it != index.end()) {
+        // Read display label BEFORE removing the .dat file; loading after removal always fails.
+        LoadedSnapshot snap;
+        if (loadProfileSnapshot(deps, accountId, snap) && !snap.loginName.empty()) {
+            label = accountLabel(it->alias, snap.loginName);
+        }
+    }
+
     // Only ever remove state/accounts/<16 lowercase hex>.dat; never touch registry UnifiedAuth slots.
     if (datExists) {
         ec.clear();
@@ -1449,12 +1462,7 @@ AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string
         }
     }
 
-    std::string label = "该账号";
     if (it != index.end()) {
-        LoadedSnapshot snap;
-        std::string loginForLabel;
-        if (loadProfileSnapshot(deps, accountId, snap)) loginForLabel = snap.loginName;
-        if (!loginForLabel.empty()) label = accountLabel(it->alias, loginForLabel);
         index.erase(it);
         if (!saveIndex(deps, index)) {
             // queryAccountState skips index rows whose .dat is missing, so the item stays unlisted.

@@ -496,9 +496,13 @@ void Controller::run() {
             auto freshAccounts = queryAccountState(accountDeps_);
             {
                 std::lock_guard lock(snapshotMutex_);
-                freshAccounts.statusText = snapshot_.accounts.statusText;
-                freshAccounts.lastResultKind = snapshot_.accounts.lastResultKind;
-                freshAccounts.lastResultTime = snapshot_.accounts.lastResultTime;
+                // Preserve operation feedback text/results, but let idle hint track actual saved count
+                // (previously the hardcoded "尚未保存可切换账号" string persisted even with saved profiles).
+                if (!snapshot_.accounts.lastResultKind.empty() || !snapshot_.accounts.lastResultTime.empty()) {
+                    freshAccounts.statusText = snapshot_.accounts.statusText;
+                    freshAccounts.lastResultKind = snapshot_.accounts.lastResultKind;
+                    freshAccounts.lastResultTime = snapshot_.accounts.lastResultTime;
+                }
             }
             freshAccounts.busy = false;
             next.accounts = std::move(freshAccounts);

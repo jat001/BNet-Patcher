@@ -170,6 +170,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -185,60 +186,53 @@
                         AutomationProperties.AutomationId="AccountPrimaryText" />
                 </StackPanel>
 
-                <Grid Grid.Column="1" Grid.Row="0" Grid.RowSpan="2" RowSpacing="8">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+                <ComboBox x:Name="AccountComboBox" Grid.Column="1" Grid.Row="0" MinHeight="32"
+                    VerticalAlignment="Center" HorizontalAlignment="Stretch"
+                    MinWidth="120"
+                    PlaceholderText="尚未保存可切换账号"
+                    AutomationProperties.AutomationId="AccountComboBox"
+                    AutomationProperties.Name="选择战网账号" />
 
-                    <ComboBox x:Name="AccountComboBox" Grid.Row="0" MinHeight="32"
-                        VerticalAlignment="Center" HorizontalAlignment="Stretch"
-                        MinWidth="120"
-                        PlaceholderText="尚未保存可切换账号"
-                        AutomationProperties.AutomationId="AccountComboBox"
-                        AutomationProperties.Name="选择战网账号" />
+                <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Left">
+                    <Button x:Name="AccountSwitchButton" MinHeight="32" Padding="12,4"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="AccountSwitchButton" AutomationProperties.Name="切换战网账号">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Path Width="14" Height="14" Stretch="Uniform"
+                                Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                Data="M6 3 L11 8 L6 13 M11 8 L2 8 M14 3 A6.5 6.5 0 1 1 14 13" />
+                            <TextBlock x:Name="AccountSwitchButtonLabel" Text="切换账号" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
 
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Left">
-                        <Button x:Name="AccountSwitchButton" MinHeight="32" Padding="12,4"
-                            VerticalAlignment="Center"
-                            AutomationProperties.AutomationId="AccountSwitchButton" AutomationProperties.Name="切换战网账号">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Path Width="14" Height="14" Stretch="Uniform"
-                                    Stroke="{ThemeResource TextFillColorPrimaryBrush}"
-                                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                    Data="M6 3 L11 8 L6 13 M11 8 L2 8 M14 3 A6.5 6.5 0 1 1 14 13" />
-                                <TextBlock x:Name="AccountSwitchButtonLabel" Text="切换账号" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                    <Button x:Name="AccountDeleteButton" MinHeight="32" Padding="12,4"
+                        VerticalAlignment="Center"
+                        ToolTipService.ToolTip="删除下拉框选中的已保存凭据快照（仅删本工具本地快照文件，不退出战网登录，不改动注册表令牌与战网配置）"
+                        AutomationProperties.AutomationId="AccountDeleteButton" AutomationProperties.Name="删除所选已保存账号">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Path Width="14" Height="14" Stretch="Uniform"
+                                Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                Data="M3 6 L21 6 M8 6 L8 4 C8 2.9 8.9 2 10 2 L14 2 C15.1 2 16 2.9 16 4 L16 6 M19 6 L19 20 C19 21.1 18.1 22 17 22 L7 22 C5.9 22 5 21.1 5 20 L5 6 M10 11 L10 17 M14 11 L14 17" />
+                            <TextBlock Text="删除所选" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
 
-                        <Button x:Name="AccountDeleteButton" MinHeight="32" Padding="12,4"
-                            VerticalAlignment="Center"
-                            ToolTipService.ToolTip="删除下拉框选中的已保存凭据快照（仅删本工具本地快照文件，不退出战网登录，不改动注册表令牌与战网配置）"
-                            AutomationProperties.AutomationId="AccountDeleteButton" AutomationProperties.Name="删除所选已保存账号">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Path Width="14" Height="14" Stretch="Uniform"
-                                    Stroke="{ThemeResource TextFillColorPrimaryBrush}"
-                                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                    Data="M3 6 L21 6 M8 6 L8 4 C8 2.9 8.9 2 10 2 L14 2 C15.1 2 16 2.9 16 4 L16 6 M19 6 L19 20 C19 21.1 18.1 22 17 22 L7 22 C5.9 22 5 21.1 5 20 L5 6 M10 11 L10 17 M14 11 L14 17" />
-                                <TextBlock Text="删除所选" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                    <Button x:Name="AccountCaptureButton" MinHeight="32" Padding="12,4"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="AccountCaptureButton" AutomationProperties.Name="保存当前登录账号">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Path Width="14" Height="14" Stretch="Uniform"
+                                Stroke="{ThemeResource TextFillColorPrimaryBrush}"
+                                StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                Data="M8 2 L8 10 M5 7 L8 10 L11 7 M2 11 L2 13.5 C2 14.3 2.7 15 3.5 15 L12.5 15 C13.3 15 14 14.3 14 13.5 L14 11" />
+                            <TextBlock Text="保存当前账号" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
 
-                        <Button x:Name="AccountCaptureButton" MinHeight="32" Padding="12,4"
-                            VerticalAlignment="Center"
-                            AutomationProperties.AutomationId="AccountCaptureButton" AutomationProperties.Name="保存当前登录账号">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Path Width="14" Height="14" Stretch="Uniform"
-                                    Stroke="{ThemeResource TextFillColorPrimaryBrush}"
-                                    StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                    Data="M8 2 L8 10 M5 7 L8 10 L11 7 M2 11 L2 13.5 C2 14.3 2.7 15 3.5 15 L12.5 15 C13.3 15 14 14.3 14 13.5 L14 11" />
-                                <TextBlock Text="保存当前账号" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-
-                <TextBlock x:Name="AccountFeedbackText" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" FontSize="12" TextWrapping="Wrap"
+                <TextBlock x:Name="AccountFeedbackText" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" FontSize="12" TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Text="尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。"
                     AutomationProperties.AutomationId="AccountFeedbackText" />

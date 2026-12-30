@@ -954,6 +954,8 @@ void testDeleteSavedAccount() {
 
         const auto result = bnp::deleteAccountSnapshot(h.deps, h.idA);
         check(result.ok && result.code == "deleted", "delete saved A succeeds");
+        check(result.message.find(h.loginA) != std::string::npos && result.message.find("主号A") != std::string::npos,
+            "delete success message names the deleted account label (read before removing .dat)");
         check(!std::filesystem::exists(datPathFor(h.deps, h.idA)), "A .dat file removed on delete");
         check(std::filesystem::exists(datPathFor(h.deps, h.idB)), "B .dat file kept on delete A");
         expectEq(bnp::readFileBytes(datPathFor(h.deps, h.idB)).value_or(std::vector<std::uint8_t>{}), bDatBefore,
@@ -1063,8 +1065,13 @@ void testDeleteSavedAccount() {
     {
         Harness h("accounts_delete_last_and_recapture");
         bnp::captureAccountSnapshot(h.deps, h.idA, "旧备注");
+        check(bnp::queryAccountState(h.deps).statusText.find("已保存 1 个可切换账号") != std::string::npos,
+            "idle statusText reports saved count when snapshots exist instead of saying none saved");
         check(bnp::deleteAccountSnapshot(h.deps, h.idA).ok, "delete sole saved account");
-        check(bnp::queryAccountState(h.deps).accounts.empty(), "accounts list empty after deleting sole account");
+        const auto emptyState = bnp::queryAccountState(h.deps);
+        check(emptyState.accounts.empty(), "accounts list empty after deleting sole account");
+        check(emptyState.statusText.find("尚未保存可切换账号") != std::string::npos,
+            "idle statusText guides capture when zero snapshots saved");
         const auto idx = nlohmann::json::parse(indexRawFor(h.deps));
         check(idx["profiles"].is_array() && idx["profiles"].empty(), "accounts.json keeps valid empty profiles array");
 
