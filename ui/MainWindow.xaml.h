@@ -26,6 +26,7 @@ namespace winrt::BNetPatcher::implementation
         void renderSnapshotSafe(std::string_view handler = "render");
         void renderAccountCard(bnp::AppSnapshot const& snap, bool dark);
         void confirmSwitchSelectedAccount();
+        void confirmDeleteSelectedAccount();
         void showCaptureAccountDialog();
         void closeCaptureDialogSafely();
         void logUiException(std::string_view handler, long hresultCode);

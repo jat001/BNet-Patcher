@@ -39,6 +39,7 @@ Account Switcher（src/accounts.*，Controller 调用，UI 通过 snapshot 与�
 - 令牌库抽象（生产为 HKCU `UnifiedAuth` 注册表，测试注入内存实现）与进程/启动钩子抽象，保证单元测试不接触真实注册表和用户战网文件。
 - 只读写账号自身的 `UnifiedAuth` 值名槽位（值名 = 登录名规范化 UTF-8 的 MurmurHash2 8 位 hex），从不解密令牌内容；只删除公共目录白名单 `Cookies*` 文件，不读取不备份。
 - 快照外层以当前用户 DPAPI（`CRYPTPROTECT_UI_FORBIDDEN`）加密存放于 EXE 目录 `state/accounts/`，索引文件只存脱敏信息。
+- 支持删除已保存账号快照（`deleteAccountSnapshot`）：仅删除 `state/accounts/<profileId>.dat` 并更新 `accounts.json`（严格校验 `profileId` 为 16 位小写 hex，索引损坏时失败关闭），完全不触碰注册表 `UnifiedAuth`、`Battle.net.config` 或战网进程；切走自动刷新只刷新已存在有效快照的原账号，不为未收录或已删除账号自动创建快照。
 
 ### Controller
 

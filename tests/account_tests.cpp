@@ -932,6 +932,159 @@ void testCrossRegionSwitching() {
     }
 }
 
+void testDeleteSavedAccount() {
+    auto datPathFor = [](const bnp::AccountDeps& deps, const std::string& id) {
+        return deps.paths.stateDir / (std::wstring(id.begin(), id.end()) + L".dat");
+    };
+    auto indexRawFor = [](const bnp::AccountDeps& deps) {
+        return bnp::readTextFile(deps.paths.stateDir / L"accounts.json").value_or("");
+    };
+
+    // 1) Deleting a saved profile removes only local <id>.dat + index entry; zero registry/config/process/cookie side effects.
+    {
+        Harness h("accounts_delete_basic");
+        bnp::captureAccountSnapshot(h.deps, h.idA, "主号A");
+        bnp::captureAccountSnapshot(h.deps, h.idB, "小号B");
+        h.setupCookies();
+        const auto bDatBefore = bnp::readFileBytes(datPathFor(h.deps, h.idB)).value_or(std::vector<std::uint8_t>{});
+        const auto vaultBefore = h.vault.values;
+        const auto configBefore = h.configRaw();
+        const auto nameA = wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA));
+        h.vault.clearReadLog();
+
+        const auto result = bnp::deleteAccountSnapshot(h.deps, h.idA);
+        check(result.ok && result.code == "deleted", "delete saved A succeeds");
+        check(!std::filesystem::exists(datPathFor(h.deps, h.idA)), "A .dat file removed on delete");
+        check(std::filesystem::exists(datPathFor(h.deps, h.idB)), "B .dat file kept on delete A");
+        expectEq(bnp::readFileBytes(datPathFor(h.deps, h.idB)).value_or(std::vector<std::uint8_t>{}), bDatBefore,
+            "B .dat bytes byte-identical after deleting A");
+
+        check(h.vault.values == vaultBefore, "delete performs zero registry value content changes");
+        check(h.vault.readNames.empty(), "delete performs zero vault.read calls");
+        check(h.vault.writeNames.empty(), "delete performs zero vault.write calls");
+        check(h.vault.containsNames.empty(), "delete performs zero vault.contains calls");
+
+        const auto indexRaw = indexRawFor(h.deps);
+        check(!indexRaw.empty() && !containsText(indexRaw, h.loginA) && !containsText(indexRaw, h.loginB),
+            "accounts.json remains free of full email plaintext after delete");
+        const auto idx = nlohmann::json::parse(indexRaw);
+        check(idx["schema_version"].get<int>() == 1 && idx["profiles"].size() == 1 &&
+            idx["profiles"][0]["id"].get<std::string>() == h.idB &&
+            idx["profiles"][0]["alias"].get<std::string>() == "小号B",
+            "accounts.json keeps only B entry with its alias");
+
+        h.vault.containsNames.clear();
+        const auto listed = bnp::queryAccountState(h.deps);
+        check(listed.accounts.size() == 1 && listed.accounts[0].id == h.idB && listed.accounts[0].login == h.loginB,
+            "queryAccountState lists only B after deleting A");
+        expectEq(listed.primaryLogin, h.loginA, "primaryLogin still reports Battle.net SavedAccountNames[0] (not changed)");
+        check(h.vault.readNames.empty() && h.vault.writeNames.empty(), "post-delete query still performs zero vault.read/write");
+        check(h.vault.values.count(nameA) == 1 && h.vault.values.at(nameA) == vaultBefore.at(nameA),
+            "A UnifiedAuth registry slot bytes remain untouched after deleting A snapshot");
+        expectEq(h.configRaw(), configBefore, "Battle.net.config byte-identical after delete");
+        check(std::filesystem::exists(h.deps.paths.localCookieDir / L"Cookies"), "cookies untouched by delete");
+        check(h.events.empty(), "no process close/launch hooks fired on delete");
+        check(!std::filesystem::exists(h.deps.paths.backupDir), "no config backup created by delete");
+
+        // Deleted A cannot be switched to (snapshot_missing before touching Battle.net or config).
+        const auto switchDeleted = bnp::switchAccount(h.deps, h.idA);
+        expectEq(switchDeleted.code, std::string("snapshot_missing"), "switching to deleted A is rejected with snapshot_missing");
+        check(!std::filesystem::exists(datPathFor(h.deps, h.idA)), "failed switch to deleted A does not recreate .dat");
+        expectEq(h.configRaw(), configBefore, "failed switch to deleted A leaves config unchanged");
+
+        // Deleting an already-deleted valid-format id returns snapshot_not_found and keeps B intact.
+        const auto again = bnp::deleteAccountSnapshot(h.deps, h.idA);
+        expectEq(again.code, std::string("snapshot_not_found"), "second delete of same id returns snapshot_not_found");
+        const auto neverSaved = bnp::deleteAccountSnapshot(h.deps, h.idC);
+        expectEq(neverSaved.code, std::string("snapshot_not_found"), "delete of never-saved id returns snapshot_not_found");
+        expectEq(nlohmann::json::parse(indexRawFor(h.deps))["profiles"].size(), 1U, "not-found deletes leave index unchanged");
+
+        // Invalid or non-canonical IDs are rejected before any filesystem work.
+        for (const std::string& badId : {std::string(""), std::string("../evil"), std::string("ABCDEF0123456789"),
+            std::string("0123456789abcde"), std::string("0123456789abcdef0")}) {
+            const auto r = bnp::deleteAccountSnapshot(h.deps, badId);
+            check(!r.ok && r.code == "invalid_account_id", "invalid profile id rejected on delete");
+        }
+        check(h.vault.values == vaultBefore, "registry unchanged after invalid/not-found deletes");
+    }
+
+    // 2) Deleting the current outgoing account must NOT be resurrected by switch-away auto-refresh,
+    //    nor may an outgoing account's token bytes be read when it has no saved snapshot.
+    {
+        Harness h("accounts_delete_no_resurrect");
+        bnp::captureAccountSnapshot(h.deps, h.idA);
+        bnp::captureAccountSnapshot(h.deps, h.idB);
+        check(bnp::deleteAccountSnapshot(h.deps, h.idA).ok, "delete current primary A snapshot");
+
+        const auto nameA = wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA));
+        h.vault.values[nameA] = h.tokenANew; // Live token slot in registry (Battle.net still logged into A).
+        const auto listed = bnp::queryAccountState(h.deps);
+        expectEq(listed.primaryLogin, h.loginA, "Battle.net still logged into A after local snapshot delete");
+        h.vault.clearReadLog();
+
+        const auto toB = bnp::switchAccount(h.deps, h.idB);
+        check(toB.ok, "switch from deleted-A current session to saved B succeeds");
+        check(std::find(h.vault.readNames.begin(), h.vault.readNames.end(), nameA) == h.vault.readNames.end(),
+            "switch-away auto-refresh does NOT read outgoing A token when A has no saved snapshot");
+        check(!std::filesystem::exists(datPathFor(h.deps, h.idA)), "deleted A snapshot NOT recreated by switching away from A");
+        const auto afterList = bnp::queryAccountState(h.deps);
+        check(afterList.accounts.size() == 1 && afterList.accounts[0].id == h.idB,
+            "deleted A stays absent from saved switcher list after switching to B");
+    }
+
+    // 3) Auto-refresh never silently captures a never-saved outgoing account during switch (user-confirmed ownership only).
+    {
+        Harness h("accounts_autorefresh_never_saves_unsaved");
+        bnp::captureAccountSnapshot(h.deps, h.idB);
+        const auto nameA = wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA));
+        h.vault.clearReadLog();
+        const auto toB = bnp::switchAccount(h.deps, h.idB);
+        check(toB.ok, "switch to saved B with unsaved current A succeeds");
+        check(std::find(h.vault.readNames.begin(), h.vault.readNames.end(), nameA) == h.vault.readNames.end(),
+            "unsaved outgoing A token bytes are never read for auto-refresh");
+        check(!std::filesystem::exists(datPathFor(h.deps, h.idA)), "never-saved outgoing A is not auto-captured on switch");
+        check(bnp::queryAccountState(h.deps).accounts.size() == 1, "only explicitly saved B appears after switch");
+    }
+
+    // 4) Positive control: an existing saved outgoing account still gets its token auto-refreshed on switch-away.
+    {
+        Harness h("accounts_autorefresh_still_refreshes_saved");
+        bnp::captureAccountSnapshot(h.deps, h.idA);
+        bnp::captureAccountSnapshot(h.deps, h.idB);
+        h.vault.values[wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))] = h.tokenANew;
+        h.vault.clearReadLog();
+        check(bnp::switchAccount(h.deps, h.idB).ok, "switch saved A -> saved B succeeds");
+        check(bnp::switchAccount(h.deps, h.idA).ok, "switch back to A restores auto-refreshed token");
+        expectEq(h.vault.values.at(wideOfAscii(bnp::unifiedAuthValueNameForLogin(h.loginA))), h.tokenANew,
+            "saved outgoing A still auto-refreshes to tokenANew and restores it");
+    }
+
+    // 5) Deleting the last remaining account leaves a valid empty index; re-capturing later works cleanly.
+    {
+        Harness h("accounts_delete_last_and_recapture");
+        bnp::captureAccountSnapshot(h.deps, h.idA, "旧备注");
+        check(bnp::deleteAccountSnapshot(h.deps, h.idA).ok, "delete sole saved account");
+        check(bnp::queryAccountState(h.deps).accounts.empty(), "accounts list empty after deleting sole account");
+        const auto idx = nlohmann::json::parse(indexRawFor(h.deps));
+        check(idx["profiles"].is_array() && idx["profiles"].empty(), "accounts.json keeps valid empty profiles array");
+
+        check(bnp::captureAccountSnapshot(h.deps, h.idA, "重新收录").ok, "re-capture after delete succeeds");
+        const auto relisted = bnp::queryAccountState(h.deps);
+        check(relisted.accounts.size() == 1 && relisted.accounts[0].alias == "重新收录",
+            "re-captured account listed with new alias after delete");
+    }
+
+    // 6) Corrupt accounts.json fails closed: never deletes .dat when index cannot be safely rewritten.
+    {
+        Harness h("accounts_delete_corrupt_index_guard");
+        bnp::captureAccountSnapshot(h.deps, h.idA);
+        (void)bnp::writeTextAtomic(h.deps.paths.stateDir / L"accounts.json", "{not valid json");
+        const auto r = bnp::deleteAccountSnapshot(h.deps, h.idA);
+        check(!r.ok && r.code == "account_index_invalid", "corrupt index blocks delete with account_index_invalid");
+        check(std::filesystem::exists(datPathFor(h.deps, h.idA)), ".dat preserved when index is corrupt");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -942,6 +1095,7 @@ int main() {
     testSwitchFlow();
     testBindingAndTamperResistance();
     testCrossRegionSwitching();
+    testDeleteSavedAccount();
     if (failures) std::cerr << failures << " account test(s) failed\n";
     else std::cout << "All account switching core tests passed\n";
     return failures ? 1 : 0;

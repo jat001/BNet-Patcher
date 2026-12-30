@@ -43,6 +43,14 @@ bool needsTarget(const ProductSnapshot& product) {
     return evaluatePolicy(product).action == PolicyAction::Patch;
 }
 
+bool isLoggableProfileId(const std::string& value) {
+    if (value.size() != 16) return false;
+    for (const char c : value) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 Controller::Controller(std::filesystem::path executableDirectory, Settings settings)
@@ -120,6 +128,32 @@ AccountOpResult Controller::capturePrimaryAccount() {
     return runAccountCapture([this] {
         return bnp::capturePrimaryAccountSnapshot(accountDeps_);
     }, true, accountIdForLogin(primaryLogin));
+}
+
+AccountOpResult Controller::deleteAccountSnapshot(const std::string& accountId) {
+    if (accountSwitchBusy_.load()) {
+        return {false, "account_switch_busy", "正在切换战网账号，请稍候再删除已保存账号。"};
+    }
+    std::lock_guard opLock(accountOpMutex_);
+    if (accountSwitchBusy_.load()) {
+        return {false, "account_switch_busy", "正在切换战网账号，请稍候再删除已保存账号。"};
+    }
+    const auto result = bnp::deleteAccountSnapshot(accountDeps_, accountId);
+    auto fresh = queryAccountState(accountDeps_);
+    Logger logger(executableDirectory_ / L"logs", settings_.logMaximumBytes, settings_.logRetainedFiles);
+    nlohmann::json logDetails{{"result_code", result.code}, {"ok", result.ok}};
+    if (isLoggableProfileId(accountId)) logDetails["profile_id"] = accountId;
+    logger.log("account_delete_finished", logDetails);
+    {
+        std::lock_guard snapLock(snapshotMutex_);
+        fresh.busy = accountSwitchBusy_.load();
+        fresh.statusText = result.message;
+        fresh.lastResultKind = result.ok ? "success"
+            : (result.code == "snapshot_not_found" ? "warning" : "error");
+        fresh.lastResultTime = utcNow();
+        snapshot_.accounts = std::move(fresh);
+    }
+    return result;
 }
 
 BattleTagSuggestion Controller::suggestBattleTag(const std::string& loginName) {

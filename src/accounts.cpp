@@ -1421,6 +1421,51 @@ AccountOpResult capturePrimaryAccountSnapshot(const AccountDeps& deps) {
     return captureForLogin(deps, names.front(), options);
 }
 
+AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string& accountId) {
+    if (!isLowerHex16(accountId)) {
+        return {false, "invalid_account_id", "账号标识无效，未删除任何文件。"};
+    }
+    std::vector<IndexEntry> index;
+    if (!loadIndex(deps, index)) {
+        return {false, "account_index_invalid", "账号索引文件读取失败，已取消删除，未修改快照文件。"};
+    }
+    auto it = std::find_if(index.begin(), index.end(), [&accountId](const IndexEntry& entry) {
+        return entry.id == accountId;
+    });
+
+    const auto datPath = profileFilePath(deps, accountId);
+    std::error_code ec;
+    const bool datExists = std::filesystem::exists(datPath, ec) && !ec;
+    if (it == index.end() && !datExists) {
+        return {false, "snapshot_not_found", "该账号不在已保存凭据列表中（可能已被删除），列表已刷新。"};
+    }
+
+    // Only ever remove state/accounts/<16 lowercase hex>.dat; never touch registry UnifiedAuth slots.
+    if (datExists) {
+        ec.clear();
+        if (!std::filesystem::remove(datPath, ec) || ec || std::filesystem::exists(datPath, ec)) {
+            return {false, "snapshot_delete_failed",
+                "凭据快照文件删除失败（文件可能被占用或目录不可写），未修改索引与账号列表。"};
+        }
+    }
+
+    std::string label = "该账号";
+    if (it != index.end()) {
+        LoadedSnapshot snap;
+        std::string loginForLabel;
+        if (loadProfileSnapshot(deps, accountId, snap)) loginForLabel = snap.loginName;
+        if (!loginForLabel.empty()) label = accountLabel(it->alias, loginForLabel);
+        index.erase(it);
+        if (!saveIndex(deps, index)) {
+            // queryAccountState skips index rows whose .dat is missing, so the item stays unlisted.
+            return {false, "account_index_write_failed",
+                "凭据快照文件已删除，但账号索引更新失败，已刷新列表。"};
+        }
+    }
+    return {true, "deleted", "已删除已保存账号 " + label +
+        " 的本地凭据快照（未改动战网当前登录、注册表令牌或战网配置）。"};
+}
+
 AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accountId) {
     const auto hooks = completeHooks(deps.processes);
     auto* vault = effectiveVault(deps);
@@ -1470,10 +1515,23 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
         if (battleNetWasRunning) hooks.launch(resolveBattleNetExecutable(deps.paths, configBefore));
     };
 
-    // Auto-refresh outgoing account snapshot (preserves its stored BattleTag).
+    // Auto-refresh outgoing account snapshot ONLY when that account already has a saved snapshot in our
+    // index. Never auto-create a snapshot for an unsaved (or user-deleted) SavedAccountNames[0]: credential
+    // capture ownership must be confirmed by the user, and a deleted snapshot must stay deleted on switch.
     const auto outgoingNames = savedAccountNamesFromConfig(configBefore);
     if (!outgoingNames.empty() && accountIdForLogin(outgoingNames.front()) != accountId) {
-        (void)captureForLogin(deps, outgoingNames.front(), CaptureOptions{});
+        const std::string outgoingId = accountIdForLogin(outgoingNames.front());
+        bool alreadySaved = false;
+        std::vector<IndexEntry> currentIndex;
+        if (!outgoingId.empty() && loadIndex(deps, currentIndex)) {
+            for (const auto& entry : currentIndex) {
+                if (entry.id == outgoingId && entry.hasSnapshot) { alreadySaved = true; break; }
+            }
+        }
+        LoadedSnapshot existingOutgoing;
+        if (alreadySaved && loadProfileSnapshot(deps, outgoingId, existingOutgoing)) {
+            (void)captureForLogin(deps, outgoingNames.front(), CaptureOptions{});
+        }
     }
 
     // Verified backup before any config or registry write.

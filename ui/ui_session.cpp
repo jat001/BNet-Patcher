@@ -172,6 +172,13 @@ AccountOpResult UiSession::captureAccountByLogin(const std::string& loginName, c
     return controller_->captureAccountByLogin(loginName, alias, battleTag, accountLo);
 }
 
+AccountOpResult UiSession::deleteAccountSnapshot(const std::string& accountId) {
+    if (!controller_ || exiting_ || modalLoopDepth_ > 0) {
+        return {false, "controller_unavailable", "控制器未运行或正显示确认窗口，请稍后重试。"};
+    }
+    return controller_->deleteAccountSnapshot(accountId);
+}
+
 BattleTagSuggestion UiSession::suggestBattleTag(const std::string& loginName) {
     if (!controller_) return {};
     return controller_->suggestBattleTag(loginName);

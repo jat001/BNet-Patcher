@@ -46,7 +46,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 - 采用未打包、依赖共享 Windows App SDK Runtime 的部署方式，先固定 1.8；不采用自包含 WinUI。
 - 缺少 Runtime 时明确报错，不自动下载、安装或请求 UAC。
 - 原“零依赖单 EXE”目标修订为“小型应用目录 + 明确共享 Runtime 依赖”。经原型实测确认：x86 插件以同目录文件分发（不内嵌提取），签名包、XBF 和 PRI 均外置于程序目录（已允许的同目录交付选项）。
-- 应用自有目录以约 2–8 MiB 作为研究预算；官方 MSBuild C++ XAML targets 构建的 2026-12-23 迁移基线实测干净发布目录为 **1,636,073 字节（约 1.560 MiB）**（2026-12-29 界面视觉现代化并内嵌图标后约 1.586 MiB；2026-12-29 加入战网账号切换，2026-12-30 完成跨服环境同步与 UI 生命周期崩溃加固后最新实测 **1,991,565 字节，约 1.899 MiB**，仍低于 2 MiB），包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
+- 应用自有目录以约 2–8 MiB 作为研究预算；官方 MSBuild C++ XAML targets 构建的 2026-12-23 迁移基线实测干净发布目录为 **1,636,073 字节（约 1.560 MiB）**（2026-12-29 界面视觉现代化并内嵌图标后约 1.586 MiB；2026-12-29 加入战网账号切换，2026-12-30 完成跨服环境同步、UI 生命周期崩溃加固与已保存账号删除后最新实测 **2,004,230 字节，约 1.911 MiB**，仍低于 2 MiB），包含 EXE、x86 插件、本地 `Bootstrap.dll`、XBF/PRI 和签名包，VC 运行库为静态 `/MT`。详见 `12-winui-migration.md`。
 - WinUI XAML 构建编排只使用微软官方 MSBuild C++ XAML targets（官方 VC props 自动导入 `Microsoft.Windows.UI.Xaml.Cpp.targets`）；严禁恢复自写 `NativeXaml.targets` 或任何替代性的手写 XAML 挂接/包装 `.cpp` 生成编排。缺少官方 targets 时明确报错，推荐通过官方 `setup.exe modify --add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging` 按最小闭包安装（约 347 MiB 下载、不新增 Workload 和 C# 子组件；GUI“单个组件”备选 `.NET WinUI 应用开发工具` 会拉入约 8 GB 总空间预览的 C# 依赖），程序与构建脚本不得自行修改用户的 VS 安装。
 - 状态窗口的产品显示名与类型列采用战网官方目录 `zhCN` 现成中文译名（如 `魔兽世界`、`魔兽世界（经典怀旧服）`、`旧世经典服务器`、`泰坦重铸`、`《魔兽世界》：“无限”`、`公开测试服`、`Beta测试`），不自造括号名或英文类别名。
 
@@ -109,7 +109,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
    - 按账号原样读取、备份、恢复注册表 `HKCU\SOFTWARE\Blizzard Entertainment\Battle.net\UnifiedAuth` 下的 `REG_BINARY` DPAPI 密文值。实测（Battle.net 18141）值名为登录邮箱小写规范化后 UTF-8 字节的 Qt5 `qHash`（MurmurHash2，seed=0）8 位大写 hex。
    - 切换退出战网后，仅删除（不读取、不备份）`%LOCALAPPDATA%\Battle.net\BrowserCaches\common\Network\` 下 `Cookies`、`Cookies-journal`、`Cookies-wal`、`Cookies-shm` 四个白名单文件，避免旧网页 SSO 会话抢占。
    - 同时读写 `%APPDATA%\Battle.net\Battle.net.config` 的 `Client.SavedAccountNames`（目标置首、保留其余不重复项）与 `Client.AutoLogin="true"`；国服与国际服互切时另同步 `Services` 节的登录环境路由三键（见下条第 6 点），其余字段（含 `AllowedRegions`、`AllowedLocales`、`Language`）原样保留。
-2. **快照收录方式**：手动确认收录 + 切走时自动刷新原账号快照；不在后台静默猜测归属。按值名与登录名哈希精确绑定防止串号；切走时若原账号槽位已不存在则保留其旧快照不覆盖为空。
+2. **快照收录方式**：手动确认收录 + 切走时自动刷新**已保存的**原账号快照（仅限索引中已有有效快照的原账号，2026-12-30 起明确不为未收录或已删除账号自动新建快照）；不在后台静默猜测归属。按值名与登录名哈希精确绑定防止串号；切走时若原账号槽位已不存在则保留其旧快照不覆盖为空。
 3. **入口位置**：状态窗口新增“战网账号”卡片 + 托盘右键“切换战网账号”子菜单。托盘图标颜色只反映语言保护状态，不受账号切换结果影响。
 4. **安全与失败关闭**：有 WoW 游戏运行时拒绝切换；优雅关闭 `Battle.net.exe` 并等待退出后才写配置/注册表，必要时确认路径后强杀残留 `Battle.net.exe`；写前备份并校验 `Battle.net.config`，备份或写入失败恢复原配置并尽量重启原战网；不为账号切换请求 UAC。
 5. **2026-12-29 二次确认（列表范围、完整邮箱与 BattleTag 显示）**：
@@ -120,3 +120,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
    - 用户实机测试国服/国际服互切后反馈“有没有考虑国服和国际服互切”，并给出报错截图：切回国服 `jat001@…` 时右侧战网停在 `kr.actual.battle.net` 环境，显示繁体中文登录页和 `BLZBNTBGS80000023 (49) 登录时效已过期`。
    - 只读核对本机 `backups/` 中的真实 `Battle.net.config` 备份证实：国服模式与国际服模式在**整个配置文件里只有 `5a61123b37cafce1` 段下 `Services` 的三个键不同**——国服 `LastLoginAddress="cn.actual.battlenet.com.cn"`、`LastLoginRegion="CN"`、`LastLoginTassadar="account.battlenet.com.cn"`；国际服（KR）`LastLoginAddress="kr.actual.battle.net"`、`LastLoginRegion="KR"`、`LastLoginTassadar="account.battle.net"`；`Client.Language`（均为 `"zhCN"`）和 `LoginSettings`（`AllowedRegions`/`AllowedLocales` 均为 `""`）完全相同。原切换器不改 `Services`，导致拿国服令牌去 KR 门户登录失败，战网自身 `OnLoginFailed`/`DeleteToken` 把注册表中该账号的 `BE973AAD` 槽位删除（本程序从不删除 `UnifiedAuth` 值）。
    - 决策：允许在上述切换范围内**额外写入 `Services` 节这三项登录环境路由键**（不动 `AllowedRegions`/`AllowedLocales`/`Language` 和其他任何配置）；快照 `.dat` 记录收录时对应的 `login_environment`（优先绑定的 `login_cache` 环境、否则当前配置 `Services.LastLoginAddress`）与 `login_tassadar`，静默自动刷新保留已存 `login_environment`；旧快照回退 `accountLo` 查 `login_cache` 再回退 `region`。无法确定环境时在关闭战网前以 `target_region_unknown` 失败关闭、零修改。同时修复登录失败后 `SavedAccountNames[0]` 无令牌槽位却仍拼接其他活跃账号昵称到“战网当前”和弹窗预填的问题（槽位缺失时不配对、不猜昵称）。详见 `13-account-switching.md`。
+7. **2026-12-30 四次补充（支持删除已保存账号）**：
+   - 用户要求已保存的账号支持删除。决策：状态窗口账号卡片新增“删除所选”（`AccountDeleteButton`），经 `showModalBox` 二次确认后**只删除本程序本地保存的凭据快照**（`state/accounts/<profileId>.dat` 与 `accounts.json` 中的索引记录，`profileId` 严格校验 16 位小写 hex；`accounts.json` 损坏时失败关闭不删 `.dat`）。
+   - 删除**绝不触碰**注册表 `UnifiedAuth`（不读、不写、不删、不做 `contains` 查询）、不退出战网当前登录、不改 `Battle.net.config`（`SavedAccountNames` 保留原样，删后仍可在保存弹窗候选中选择重新保存）、不写配置备份、不动 Cookie 或语言保护状态，托盘图标颜色不受影响。
+   - 同步收窄“切走自动刷新”：只有 `accounts.json` 中已有 `has_snapshot` 且 `.dat` 校验通过的原账号才刷新，保证已删除账号不会在之后切换时复活，也不会为从未保存的原账号静默收录（落实“收录须用户主动确认归属”）。

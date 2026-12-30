@@ -53,6 +53,7 @@ public:
     void requestAccountSwitch(const std::string& accountId);
     AccountOpResult captureAccountByLogin(const std::string& loginName, const std::string& alias,
         const std::string& battleTag, std::uint64_t accountLo);
+    AccountOpResult deleteAccountSnapshot(const std::string& accountId);
     BattleTagSuggestion suggestBattleTag(const std::string& loginName);
 
 private:

@@ -1,6 +1,6 @@
 # 战网账号切换：设计、实现与验收边界
 
-状态：2026-12-29 经用户确认加入并修订边界基线（见 `06-decisions.md` L 节与 `AGENTS.md` §2、§8），随后按用户反馈调整为：**界面显示完整邮箱（不脱敏）与 BattleTag、主切换列表只列已保存凭据的账号、保存弹窗默认归属战网当前登录账号 `primaryLogin`**；2026-12-30 依据实机 `BLZBNTBGS80000023` 失败复盘加入**国服与国际服登录环境路由（`Services` 三键）同步切换**。核心服务、Controller 集成、状态窗口账号卡片与托盘子菜单已实现；离线单元测试（含临时库真实 `winsqlite3` 读取与跨服往返模拟）、全套 CTest 与双宿主真实 WinUI UIA 冒烟通过。**真实战网多账号（含国服 ↔ 国际服）往返免密切换尚未在用户实机登录流程中验收**（见第 6 节）。
+状态：2026-12-29 经用户确认加入并修订边界基线（见 `06-decisions.md` L 节与 `AGENTS.md` §2、§8），随后按用户反馈调整为：**界面显示完整邮箱（不脱敏）与 BattleTag、主切换列表只列已保存凭据的账号、保存弹窗默认归属战网当前登录账号 `primaryLogin`**；2026-12-30 依据实机 `BLZBNTBGS80000023` 失败复盘加入**国服与国际服登录环境路由（`Services` 三键）同步切换**，同日按用户要求加入**删除已保存账号凭据快照**（仅删本地快照与索引，不动注册表令牌或战网当前登录，并禁止切走自动刷新重建已删除/未收录账号快照）。核心服务、Controller 集成、状态窗口账号卡片与托盘子菜单已实现；离线单元测试（含临时库真实 `winsqlite3` 读取与跨服往返模拟）、全套 CTest 与双宿主真实 WinUI UIA 冒烟通过。**真实战网多账号（含国服 ↔ 国际服）往返免密切换尚未在用户实机登录流程中验收**（见第 6 节）。
 
 ## 1. 本机与二进制实测事实（只读证据）
 
@@ -53,6 +53,7 @@
 - `src/controller.*`：
   - `requestAccountSwitch(accountId)`：UI 线程调用立即返回；在 `accountRequestMutex_` 内设去重 pending 与 `accountSwitchBusy_` 标志，通过 `rescan_` 唤醒 `run()` 循环，在 Controller 工作线程执行 `switchAccount`。执行前先 `session.stop()` 卸载当前 Agent 钩子，完成后触发重扫并自动适配新 Agent。
   - `captureAccountByLogin` / `capturePrimaryAccount`：同步毫秒级操作（不关闭战网、不等进程），通过 `accountOpMutex_` 与切换互斥，执行后立即用完整 `queryAccountState` 刷新 `snapshot_.accounts`（保留操作结果状态文本）。`run()` 每次循环在空闲时用 `queryAccountState` 结果合并状态文本后完整替换 `snapshot_.accounts`（避免只刷 `.accounts` 向量导致 `primaryLogin`/`availableBattleTags` 不刷新）；启动循环前先初始化一次。
+  - `deleteAccountSnapshot(accountId)`：同步操作（仅本地文件删除与索引原子更新，毫秒级），与切换/收录共用 `accountOpMutex_` 并在前后检查 `accountSwitchBusy_`（切换中返回 `account_switch_busy` 拒绝删除），完成后立即用 `queryAccountState` 刷新 `snapshot_.accounts` 并保留结果文本与着色（`deleted`→`success`、`snapshot_not_found`→`warning`、其余失败→`error`），写日志事件 `account_delete_finished`（`profile_id` 仅在严格匹配 16 位小写 hex 时附带）。
   - `suggestBattleTag(loginName)`：只读查询建议昵称（已有快照优先，其次唯一活跃推断），供弹窗预填。
   - `AppSnapshot.overall` 与托盘图标颜色**完全不受账号切换或收录成败影响**。
 
@@ -106,7 +107,7 @@
 
    目标 `LastLoginRegion` = `accountRegionFromEnvironment(targetEnv)`，`LastLoginTassadar` 取快照 `login_tassadar`（与 `targetEnv` 匹配时）或按区域推导。三者任一为空 → 返回 `target_region_unknown`：**不关闭战网、不改配置/注册表、不删 Cookie、不建备份，零副作用返回**。
 5. **关闭战网客户端**：找到所有 `Battle.net.exe` 进程，对其顶层窗口发 `WM_CLOSE` 等最多 10 秒 → 对未退出者再发 `WM_CLOSE` 等 5 秒 → `forceKill`（先 `OpenProcess` 再用 `QueryFullProcessImageNameW` 校验映像文件名确为 `Battle.net.exe` 才 `TerminateProcess`）再等 3 秒。仍退出不了 → `battlenet_close_failed`，未写配置/注册表/未删 Cookie。不主动强杀 Agent（交由战网/Agent 正常生命周期，Controller 已有 PID 变化自动 detach/reattach 逻辑）。
-6. **切走时自动刷新原账号**：原 `SavedAccountNames[0]` 存在且不是目标账号时，用 `CaptureOptions`（`explicitBattleTag=false`）尽力更新其快照（保留备注、保留已绑定昵称标签、保留已存 `login_environment` 并从 `login_cache` 刷新昵称）；若原账号槽位已不存在则保留旧快照，刷新失败不阻断切换。
+6. **切走时自动刷新原账号（仅限已保存快照的账号）**：原 `SavedAccountNames[0]` 存在且不是目标账号时，**先检查它是否已是本程序已保存的账号**（`accounts.json` 中存在该 `id` 且 `has_snapshot == true`，且 `loadProfileSnapshot` 能成功解密校验磁盘 `<id>.dat`）——只有满足这两个条件才用 `CaptureOptions`（`explicitBattleTag=false`）尽力更新其快照（保留备注、保留已绑定昵称标签、保留已存 `login_environment` 并从 `login_cache` 刷新昵称）；若原账号槽位已不存在则保留旧快照，刷新失败不阻断切换。**若原账号从未被用户收录、或刚被用户删除，则完全跳过自动刷新：不调用 `vault->read` 读取其令牌字节、不新建 `.dat`、不加入 `accounts.json`**（2026-12-30 修复：原实现无条件对 `SavedAccountNames[0]` 调 `captureForLogin`，会把未保存账号静默收录进列表，也会让刚删除的账号在下次切走时复活）。
 7. **配置备份**：写 `backups/Battle.net.config.*.bak` 并读回比对原字节一致；失败 → 若战网原本在运行则重启原战网恢复现场，返回 `config_backup_failed`。
 8. **写客户端配置**：用 `nlohmann::ordered_json` 保留原结构与键序：
    - `Client.SavedAccountNames` 改为目标 `trim` 后原名置首 + 其余不重复原名逗号连接，`Client.AutoLogin` 设为字符串 `"true"`；
@@ -121,12 +122,32 @@
 - 正常情况：战网重启后 `SavedAccountNames[0]` 与 `m_lastEmailUsed` 指向目标账号，`UnifiedAuth` 中已恢复其 DPAPI 槽位，战网走缓存令牌登录（`LoginUsedCachedToken`）免密进入。
 - 令牌失效回退：若服务器端令牌过期、用户改密/改 MFA、曾在别处登出导致令牌被吊销或公共网页会话清理未完成，战网会按自身逻辑在 `OnLoginFailed` 后删除失效槽位并停在登录窗口要求手动验证。程序**不做自动重试循环**，只提示用户如需长期免密切换，可在下次手动登录并勾选“保持登录”后重新点击“保存当前账号”更新该账号快照。
 
+### 3.4 删除已保存账号快照（2026-12-30 新增）
+
+- **入口**：状态窗口账号卡片下拉框选中目标已保存账号后点击“删除所选”（`AccountDeleteButton`）。托盘右键“切换战网账号”子菜单维持原有范围（账号项 + “保存当前登录账号…”），不在托盘提供删除。
+- **二次确认与模态安全**：点击后先收起 `AccountComboBox` 下拉，再通过 `UiSession::showModalBox` 弹出 `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2` 确认框（默认焦点在“否”，完整显示待删账号的邮箱/昵称/备注标签，明确说明“只删本工具本地凭据快照，不影响战网当前登录、不删注册表令牌、不改 `Battle.net.config`；之后需重新登录保存才能再免密切回”）。确认框走模态计数保护，开着期间定时器不重绘、托盘退出延迟到模态循环退出后执行；选“否”直接返回且零改动。
+- **核心删除步骤（`bnp::deleteAccountSnapshot`）**：
+  1. 严格校验 `accountId` 匹配 `^[0-9a-f]{16}$`（防路径穿越），非法直接返回 `invalid_account_id`、不触碰任何文件。
+  2. 读取 `accounts.json`：若索引文件存在但 JSON 损坏/格式非法（`loadIndex` 返回 `false`），返回 `account_index_invalid` **失败关闭、不删 `.dat`**。
+  3. 查找索引项与磁盘 `<id>.dat`（`state/accounts/<16 hex>.dat`）：两者都不存在返回 `snapshot_not_found`（`ok=false`，幂等无副作用，界面将其按 warning 提示并刷新列表）。
+  4. 若 `.dat` 存在：调用非递归 `std::filesystem::remove` 删除该单个 `.dat` 并确认磁盘上已不存在；删除失败（文件占用/权限/目录不可写）→ 保留原索引，返回 `snapshot_delete_failed`（列表保持原样可重试）。
+  5. 若索引中存在该条目：从 `profiles` 数组移除该条并用 `saveIndex` 原子写回 `accounts.json`（删最后一个账号后保留合法空数组 `{"schema_version":1,"profiles":[]}`，`accounts.json` 不删除）。若 `saveIndex` 写失败，因 `queryAccountState` 本就跳过 `.dat` 读取失败的索引行，UI 列表也不会再显示该账号（自愈），返回 `account_index_write_failed` 说明索引写入异常。
+- **明确不触碰的范围**：
+  - **完全不调用 `AccountTokenVault` 的任何方法**（不 `read`、不 `write`、连只查大小的 `contains` 都不调用）；绝不删除 `HKCU\...\UnifiedAuth` 的任何值（删除已保存账号 ≠ 登出战网，也不删战网自己的缓存令牌；若该账号正处于战网登录态，战网照常保持登录）。
+  - 不读写 `%APPDATA%\Battle.net\Battle.net.config`（`Client.SavedAccountNames` 原样保留，因此只读“战网当前”仍可能显示该邮箱，保存弹窗候选邮箱里也能再选到它，方便日后重新保存）；`AccountPaths.localCookieDir` 下的 Cookie 文件不动。
+  - 不写 `backups/` 配置备份、不关闭或启动 `Battle.net.exe`、不动 Agent 会话/语言钩子、`OverallStatus` 与托盘图标颜色不变。
+  - 其他账号的 `.dat` 文件字节不变、备注 `alias` 保留。
+- **删除后的可恢复性**：删除只移除本工具里的免密切换凭据副本。之后若用户在战网正常登录该账号并勾选“保持登录”，再点“保存当前账号”即可重新收录（全新 `<id>.dat` 与索引项、可填新备注）。
+- **并发互斥与日志**：经 `Controller::deleteAccountSnapshot` 执行，切换进行中（`accountSwitchBusy_`）直接返回 `account_switch_busy` 拒绝删除（UI 上 `acc.busy` 时也禁用按钮）；日志只记 `account_delete_finished`（`profile_id` 仅合法 16 hex 时附带、`result_code`、`ok`），不记邮箱、备注或令牌字节。
+
 ## 4. 界面与托盘细节
 
 - **状态窗口“战网账号”卡片**（位于操作按钮行下方、产品保护标题上方，圆角卡片）：
   - 左侧“战网账号”标题 + `AccountPrimaryText`（只读 `战网当前：<完整邮箱>（推断 BattleTag）`；无 `SavedAccountNames` 时显示 `战网当前：未检测到`。`primaryBattleTag`/`primaryRegion` 仅在 `primaryLogin` 自身的 `UnifiedAuth` 槽位仍存在（`contains` 查询）时才从最近活跃推断填入，若上次跨服登录失败导致槽位已被战网删除，则只显示邮箱不拼接其他账号的昵称。悬停提示说明这来自战网配置文件的当前默认邮箱，**不是已保存凭据**，下方列表只显示已保存账号）。左栏宽 190 DIP 自动换行，确保完整邮箱与昵称可读。
   - `AccountComboBox`：**只列出已保存凭据的账号**，项文本为 `accountDisplayLabel`（`<完整邮箱> [BattleTag 区域]`，有备注再附 ` - 备注`；若与战网当前默认邮箱一致再标 `（当前）`）。未保存过时为空列表，`PlaceholderText` 为“尚未保存可切换账号”。`Tag` 存 `accountId`，刷新列表时按 `accountId` 保留用户选中项，轮询不跳选中项。
+  - **卡片内部布局（2026-12-30 加入删除按钮后调整）**：外层两列（左 `Width="190"`、右 `*` MinWidth 180）加两行；左栏标题与 `AccountPrimaryText` 跨两行垂直居中；右栏上行放通栏宽 `AccountComboBox`（横向拉伸，长邮箱与 BattleTag/备注更宽不挤），下行用水平 `StackPanel`（`Spacing="10"`）从左到右依次放 `AccountSwitchButton`、`AccountDeleteButton`、`AccountCaptureButton`；`AccountFeedbackText` 在最下方跨两列整行显示。该结构保证最小窗口 `720 DIP` 下按钮与下拉框均不横向溢出、不相互重叠。
   - `AccountSwitchButton`（“切换账号”）：仅当选中已保存账号且非 `busy` 时启用，文本在切换中变为“切换中…”。点击弹 `MB_YESNO | MB_DEFBUTTON2` 确认框（显示完整邮箱与昵称）后异步切换。
+  - `AccountDeleteButton`（“删除所选”）：有选中项（`selectedItem != nullptr`）且非 `busy` 时启用；点击调用 `confirmDeleteSelectedAccount()`（带 `modalLoopDepth() == 0` 守卫与 `ui_exception_caught` 兜底捕获），走 3.4 节确认与删除流程。成功后立即原地刷新列表（`lastRenderSignature_` 与 `lastAccountListSignature_` 清空后走 `renderSnapshotSafe`）；若删除的是下拉框当前选中项，`desiredId` 失效后按“优先当前登录 `isPrimary`、其次第一个剩余账号”自动改选，列表空了则 `SelectedIndex=-1` 并禁用切换/删除按钮。确认返回后若删除失败（非 `snapshot_not_found`）再顺序弹出一次 `MB_OK` 警告框（此时前一个确认框的模态循环已退出、`modalLoopDepth_` 已归零，不构成嵌套模态）。
   - `AccountCaptureButton`（“保存当前账号”）：非 `busy` 时可用，点击弹出上述三栏 `ContentDialog`（`DefaultContentDialogStyle`）。所有子控件只 `Append` 一次（避免重复 `Append` 同一 XAML 元素抛 `0x800F1000`）。
   - `AccountFeedbackText`：初始为“尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。”，有操作后显示最近收录/切换结果并按 `success`（绿）/ `warning`（琥珀）/ `error`（红）着色，不进入顶部 `ErrorBanner` 或 `OverallStatus`。
 - **尺寸**：默认 `1040x790` DIP，最小 `720x560` DIP；最小宽度下账号卡片各列与按钮总宽不横向溢出。
@@ -136,7 +157,7 @@
 
 ## 5. 日志与隐私
 
-- 账号业务事件只记三类：`account_capture_finished`、`account_switch_started`、`account_switch_finished`；字段仅 `profile_id`（哈希前 16 hex，可空时省略）、`result_code`、`ok`。
+- 账号业务事件只记四类：`account_capture_finished`、`account_switch_started`、`account_switch_finished`、`account_delete_finished`（2026-12-30 删除功能新增）；字段仅 `profile_id`（哈希前 16 hex，可空或非法 16 hex 时省略）、`result_code`、`ok`。
 - UI 兜底异常防护另记第四类诊断事件 `ui_exception_caught`（2026-12-30 生命周期加固新增）：仅含 `handler`（固定英文处理器名如 `timer_tick`/`capture_primary` 等）与 `hresult`（十六进制错误码字符串，捕获到未知异常时记 `0xFFFFFFFE` 即 `-2` 无符号值），不含异常消息原文或任何账号数据；正常情况下应为 0 条（双宿主稳定性测试已断言为 0 条）。
 - 不记录完整邮箱、备注原文、昵称标签（虽然昵称非凭据也不进日志）、界面提示文本、`Battle.net.config` 内容、令牌 base64/字节或 Cookie 内容；`Logger::sanitize` 原有的 `token`/`cookie`/`authorization` 键名与路径脱敏保持启用。
 - 明文 `accounts.json` 不含完整邮箱；完整邮箱只在 DPAPI 加密的 `<profileId>.dat` 与本地内存/界面中出现。测试脚本亦遵循同一约束：UIA 断言在测试子进程内存中比对完整邮箱，不打印、不写入结果文件。
@@ -159,16 +180,26 @@
      - `target_region_unknown` 失败关闭零副作用：无 `login_environment`/`region`/`accountLo` 信息的快照切换直接返回 `target_region_unknown`，断言进程关闭/启动钩子零调用、配置字节不变、注册表写次数为 0、Cookie 文件保留、备份目录未创建。
      - `Services` 段定位不硬编码单一键名：段键改名为 `1111222233334444` 后切换只更新该段 `Services`，不额外创建 `5a61123b37cafce1` 段。
      - 昵称防错配：`primaryLogin` 令牌槽位被移除（模拟登录失败被战网删槽）但 mtime 推断活跃账号为另一号时，`queryAccountState.primaryBattleTag`/`primaryRegion` 与 `suggestBattleTagForLogin` 均不配对另一号昵称，且 `vault.read` 调用次数保持为 0；补回槽位后控制组恢复显示。
+   - **删除已保存快照与自动刷新收窄回归（2026-12-30 新增，`testDeleteSavedAccount`）**：
+     - 删除 A 后仅 A 的 `<id>.dat` 消失，`accounts.json` 只剩 B（无邮箱明文），B 的 `.dat` 字节不变、别名保留；`deleteAccountSnapshot` 本身 `vault.read`/`vault.write`/`vault.contains` 调用次数全为 0，注册表值内容映射逐项不变，`Battle.net.config` 逐字节不变，Cookie 不动、进程钩子零调用、`backups` 不创建；删除后切到 A 返回 `snapshot_missing` 且不重建 `.dat`；重复删除或删从未保存 id 返回 `snapshot_not_found`；空串、`../evil`、大写 hex、15/17 位长度全部返回 `invalid_account_id`。
+     - 删除当前战网正在登录的原账号 A（注册表 A 令牌仍在）后切到已保存 B：切换成功，自动刷新**不读取 A 的令牌槽位、不重建 A 的 `.dat`**，列表保持只有 B；对照组验证从未保存的 `SavedAccountNames[0]` 切走时也从不读取其令牌、不自动建快照；而已保存的原账号 A 正常切走仍自动刷新 `tokenANew` 并在切回时恢复（正负对照齐全）。
+     - 删到最后一个账号时 `accounts.json` 保留合法空 `profiles: []`，随后重新保存该账号成功且使用新别名；`accounts.json` 损坏为非法 JSON 时删除失败关闭（`account_index_invalid`），磁盘 `.dat` 完好保留。
 2. **全量构建与 CTest**：`pwsh -File scripts/build.ps1` 构建通过，5/5 CTest 全部通过。
 3. **真实 WinUI UIA 冒烟（双宿主）**：采用 `12-winui-migration.md` §6.3 的本机 175% DPI 临时副本尺寸换算方法，在 `pwsh` 7 与 `powershell.exe` 5.1 下均完整通过：
-   - 原有断言全部通过（6 产品行、6 个 `Header_*`、6 个固定按钮集合、响应式列宽、单实例、最小尺寸夹紧、干净退出）。
+   - 原有断言全部通过（6 产品行、6 个 `Header_*`、当时固定的 6 个按钮集合（2026-12-30 加入删除按钮后现行固定为 7 个，见下条）、响应式列宽、单实例、最小尺寸夹紧、干净退出）。
    - 针对本次反馈的真实环境 UIA 断言（在临时副本中运行，完整邮箱仅在内存比对）：未保存时主切换按钮禁用且主列表为空；`AccountPrimaryText` 含完整当前邮箱（无 `***`）且 `PrimaryTagInferred=True`（本机真实用 `winsqlite3` 读到 `Jat#…` 推断昵称）；`AccountCaptureButton` 能打开含 `AccountCaptureDialogCombo`、`AccountCaptureTagCombo`、`AccountCaptureTagHint` 的弹窗，邮箱框 `ValuePattern` 文本等于完整当前邮箱（无 `***`），昵称框预填含 `#` 的 BattleTag（`DialogTagPrefilled=True`）；点击“取消”后弹窗关闭，且 `state\accounts` 目录未被创建。
    - **2026-12-30 预填时机回归（复现并修复“打开弹窗 BattleTag 框空白、选下拉项才填入”）**：用户实机发现打开弹窗时 `tagHint` 已显示“推断参考区域：CN”但 BattleTag 输入框为空。根因即 `.Text` 在 `ShowAsync` 前赋值、被可编辑 `ComboBox` 模板加载清空（此前 UIA 轮询在 150ms 内提前读到尚未被清空的瞬态文本，掩盖了时序竞争）。修复后专门 UIA 测试在 `pwsh` 7 与 `powershell.exe` 5.1 双宿主通过：分别在**干净状态（0 已保存账号）**与**含用户已保存快照的隔离副本**中打开弹窗，**不做任何点击并固定等待 1.5 秒让模板与延迟同步全部稳定后**再读内层 `Edit` 的 `ValuePattern.Value`，两次打开均立即读到 `Jat#5740`；BattleTag 下拉选择 `Jat#51366` 后输入框精确变为该项；切换归属邮箱下拉项后 BattleTag 输入框仍保持非空预填；全程点“取消”关闭后 `state\accounts` 文件 SHA-256 与测试前完全一致，干净环境未创建快照目录。
    - **2026-12-30 默认归属当前账号回归（修复“弹窗默认邮箱不是战网当前账号”）**：用户实机反馈主卡片“战网当前”已是 `sunyuecn@…`（昵称 `Jat#31370`），但保存弹窗默认却是旧保存账号 `jat001@…`（昵称 `Jat#5740`）。原因是 `initialLogin` 曾被主切换下拉框的 `selectedAccountId()` 覆盖。去掉该覆盖、固定默认 `primaryLogin` 并让初始昵称优先取 `primaryBattleTag` 后，在双宿主 UIA 下于隔离副本中复刻该错配条件（`accounts.json` 含旧保存账号快照且主下拉框已有选中项，同时本机真实 `SavedAccountNames[0]` 哈希与旧快照 ID 不同）验证通过：固定 1.5 秒后读弹窗输入框，默认邮箱 SHA-256 前 16 hex 等于 `SavedAccountNames[0]` 的哈希（`emailIsPrimary=True`、`emailNotSavedSwitcher=True`、`emailMatchesCard=True`），预填昵称 `Jat#31370` 与主卡片 `AccountPrimaryText` 完全一致（`tagMatchesCard=True`）；0 保存账号的干净环境同样默认当前账号；点“取消”后 `state\accounts` 哈希零变化。全流程未在测试输出中打印邮箱明文。
    - 过程中通过 UIA 与用户实测共发现并修复了四个真实问题：一是 Controller 循环只刷 `.accounts` 向量漏刷 `primaryLogin` 等新字段导致首启显示“未检测到”；二是弹窗局部控件重复 `Append` 抛 `0x800F1000 Element is already the child of another element`；三是 `ShowAsync` 前给可编辑 `ComboBox.Text` 赋值被模板加载清空导致预填框空白；四是“保存当前账号”弹窗默认邮箱误取切换下拉框选中项而非当前登录 `primaryLogin`。均已修复并复测通过。
    - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；干净便携产物 `build/app/BNet-Patcher.exe` 已更新为最新构建（2026-12-30 起统一只输出到 `build/app/`，不再复制到 `build/` 根目录，也不再使用 `build/native/`）。若用户直接在 `build/app/` 运行并保存过账号快照，重新执行完整构建（`StageWinUiApp.cmake` 会整体重建 `build/app/`）前应先备份 `build/app/` 下的 `state/`、`backups/`、`logs/`、`settings.json` 并在构建后恢复。
-   - **2026-12-30 跨服互切回归后的双宿主 UIA 冒烟（最新构建）**：在 `build/test-output` 隔离副本中运行，标准 `smoke-tray.ps1`（DPI 换算版）与账号卡片 UIA 检查在 `pwsh` 7 与 `powershell.exe` 5.1 下均通过：6 固定按钮、响应式列宽、单实例、干净退出；在含用户 2 个已保存快照且当前注册表缺失 `SavedAccountNames[0]` 槽位的真实状态下，主卡片只显示邮箱（无错配括号昵称，`cardTagConsistent=True`），打开保存弹窗默认邮箱与卡片 `primaryLogin` 一致（`emailInCard=True`），昵称预填为该账号自己快照里的 `Jat#5740`，点“取消”后 `state/accounts` 所有文件 SHA-256 与测试前完全一致，全程未打印邮箱明文。
-4. **体积**：最新干净发布目录 7 文件集合实测 **1,991,565 字节（约 1.899 MiB，7 个文件，`BNet-Patcher.exe` 1,416,704 字节）**，低于 2 MiB（`1,991,565 < 2,097,152`）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
+   - **2026-12-30 跨服互切回归后的双宿主 UIA 冒烟（当时构建）**：在 `build/test-output` 隔离副本中运行，标准 `smoke-tray.ps1`（DPI 换算版）与账号卡片 UIA 检查在 `pwsh` 7 与 `powershell.exe` 5.1 下均通过：当时 6 固定按钮（现行 7 固定按钮见下条）、响应式列宽、单实例、干净退出；在含用户 2 个已保存快照且当前注册表缺失 `SavedAccountNames[0]` 槽位的真实状态下，主卡片只显示邮箱（无错配括号昵称，`cardTagConsistent=True`），打开保存弹窗默认邮箱与卡片 `primaryLogin` 一致（`emailInCard=True`），昵称预填为该账号自己快照里的 `Jat#5740`，点“取消”后 `state/accounts` 所有文件 SHA-256 与测试前完全一致，全程未打印邮箱明文。
+   - **2026-12-30 删除已保存账号双宿主 UIA 测试（最新构建，在 `build/test-output/delete-test-<host>` 隔离副本运行）**：复制 7 个干净发布文件与用户 `state/` 快照到隔离目录（以隔离 `settings.json` 设 `protection_enabled=false` 不接管 Agent），在 `pwsh` 7 与 `powershell.exe` 5.1 下均完整通过：
+     - **最小宽度布局**：`SetWindowPos` 缩到最小 `720x560 DIP` 后，`AccountSwitchButton`/`AccountDeleteButton`/`AccountCaptureButton` 均在窗口内不越界、互不横向重叠，且与上方 `AccountComboBox` 无垂直重叠（本机 175% DPI 下最右按钮距窗口右缘仍有 194 物理像素余量）。
+     - **取消路径**：用独立 STA Runspace 后台调用 `AccountDeleteButton` 的 `InvokePattern.Invoke()`（避免单线程 `Invoke` 与同步 `MessageBox` 互相等待），主线程确认 `#32770` 确认框弹出、主窗口被禁用（`IsWindowEnabled=false`），发送 `IDNO`（7）后 `Invoke` 在 10 秒内正常返回 `'OK'`、模态框关闭、主窗口重新启用、进程存活；隔离目录 `state/accounts` 全部文件 SHA-256 与操作前完全一致（100% 零变化）。
+     - **确认路径**：再次调用并发送 `IDYES`（6），确认指定 `profileId` 的 `.dat` 被删除、剩余 `.dat` 数量精确减 1（5→4），**其余所有 `.dat` 文件 SHA-256 逐一不变**，`accounts.json` `profiles` 数量减 1 且不含被删 `id`、不含完整邮箱明文；下拉项去重列表中不再出现被删邮箱且数量等于剩余档案数；`AccountFeedbackText` 非空；隔离日志含 `account_delete_finished`、**不含 `account_switch_started`、不含 `ui_exception_caught`、不含被删账号完整邮箱**，`backups/` 内 0 文件；托盘菜单退出在 15 秒内干净退出且退出码为 `0`。
+     - **真实环境零副作用断言（测试前后对比）**：用 `RegEnumValueW(lpData=nullptr)` 只查询类型与大小（从不读取字节）计算真实 `UnifiedAuth` 值槽布局摘要，测试前后完全一致（当时 2 个槽位）；真实 `Battle.net.config` SHA-256 不变；真实 `build/app/state/accounts` 所有文件 SHA-256 与数量不变。
+     - **标准 `smoke-tray.ps1`（更新为 7 按钮断言 `AccountCaptureButton, AccountDeleteButton, AccountSwitchButton, LogsButton, PauseButton, RescanButton, StartupButton` 与 `ButtonsChecked = 7` 的 DPI 换算临时副本）**：在 `pwsh` 7 与 `powershell.exe` 5.1 下均通过。
+4. **体积**：最新干净发布目录 7 文件集合实测 **2,004,230 字节（约 1.911 MiB，7 个文件，`BNet-Patcher.exe` 1,427,968 字节）**，低于 2 MiB（`2,004,230 < 2,097,152`）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
 
 ### 环境观察与未验收项（明确边界）
 

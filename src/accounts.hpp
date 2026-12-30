@@ -157,6 +157,11 @@ AccountOpResult captureAccountByLogin(const AccountDeps& deps,
 
 AccountOpResult capturePrimaryAccountSnapshot(const AccountDeps& deps);
 
+// Delete only our locally saved credential snapshot (<profileId>.dat and its accounts.json entry).
+// Never reads/writes/deletes registry UnifiedAuth values, never touches Battle.net.config, backups,
+// cookies, BattleTag caches or Battle.net processes.
+AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string& accountId);
+
 // Full account switch on Controller worker thread. Only captured profiles can be switched to.
 AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accountId);
 

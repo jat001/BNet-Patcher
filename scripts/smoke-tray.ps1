@@ -179,7 +179,7 @@ function Assert-UiSnapshot($snap, [string]$tag, [int]$expectedProducts) {
     if ([string]::IsNullOrWhiteSpace($snap.Texts.AccountFeedbackText)) { throw "$tag AccountFeedbackText is empty." }
 
     $buttonIds = @($snap.Buttons | ForEach-Object { $_.id } | Sort-Object)
-    $expectedButtons = @('AccountCaptureButton', 'AccountSwitchButton', 'LogsButton', 'PauseButton', 'RescanButton', 'StartupButton') | Sort-Object
+    $expectedButtons = @('AccountCaptureButton', 'AccountDeleteButton', 'AccountSwitchButton', 'LogsButton', 'PauseButton', 'RescanButton', 'StartupButton') | Sort-Object
     if (($buttonIds -join ',') -ne ($expectedButtons -join ',')) {
         throw "$tag unexpected button set: $($buttonIds -join ',')"
     }
@@ -360,7 +360,7 @@ try {
         MinClampedSize = "${minW}x${minH}"
         DpiAwarenessPerMonitor = $true
         WindowDpi = $windowDpi
-        ButtonsChecked = 6
+        ButtonsChecked = 7
         CleanExit = $true
         AgentAttachAttempts = 0
         StartupRegistryUnchanged = $true

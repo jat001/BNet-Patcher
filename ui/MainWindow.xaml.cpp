@@ -420,6 +420,12 @@ namespace winrt::BNetPatcher::implementation
             } catch (const winrt::hresult_error& e) { logUiException("switch_click", e.code().value); }
             catch (...) { logUiException("switch_click_unknown", -2); }
         });
+        AccountDeleteButton().Click([this](auto&&, auto&&) {
+            try {
+                if (!exitingUi_ && (!session_ || session_->modalLoopDepth() == 0)) confirmDeleteSelectedAccount();
+            } catch (const winrt::hresult_error& e) { logUiException("delete_click", e.code().value); }
+            catch (...) { logUiException("delete_click_unknown", -2); }
+        });
         AccountCaptureButton().Click([this](auto&&, auto&&) {
             try {
                 if (!exitingUi_ && (!session_ || session_->modalLoopDepth() == 0)) showCaptureAccountDialog();
@@ -1094,6 +1100,7 @@ namespace winrt::BNetPatcher::implementation
         }
 
         AccountSwitchButton().IsEnabled(!acc.busy && selectedItem && selectedItem->hasSnapshot);
+        AccountDeleteButton().IsEnabled(!acc.busy && selectedItem != nullptr);
         AccountCaptureButton().IsEnabled(!acc.busy);
         AccountSwitchButtonLabel().Text(acc.busy ? L"切换中…" : L"切换账号");
 
@@ -1132,6 +1139,40 @@ namespace winrt::BNetPatcher::implementation
         session_->requestAccountSwitch(id);
         lastRenderSignature_.clear();
         renderSnapshotSafe("after_switch_request");
+    }
+
+    void MainWindow::confirmDeleteSelectedAccount()
+    {
+        if (!session_ || !hwnd_ || session_->modalLoopDepth() > 0) return;
+        if (AccountComboBox() && AccountComboBox().IsDropDownOpen()) AccountComboBox().IsDropDownOpen(false);
+        const auto id = selectedAccountId();
+        const auto accounts = session_->snapshot().accounts.accounts;
+        const auto it = std::find_if(accounts.begin(), accounts.end(),
+            [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
+        if (it == accounts.end())
+        {
+            session_->showModalBox(hwnd_, L"请先在下拉框中选择要删除的已保存账号。",
+                L"BNet-Patcher - 删除已保存账号", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
+        const std::wstring prompt = L"确定删除已保存账号的凭据快照：\n" + label + L"\n\n"
+            L"只会删除本程序保存的本地凭据快照（state\\accounts 下对应快照文件和索引记录），删除后不再出现在切换列表中，之后切换其他账号时也不会被自动重新收录。\n"
+            L"不会退出战网当前登录，不会读取、修改或删除注册表中的战网令牌，也不会修改 Battle.net.config。\n\n"
+            L"删除后若需再次免密切换到该账号，需在战网正常登录并重新点击“保存当前账号”。是否继续？";
+        if (session_->showModalBox(hwnd_, prompt.c_str(), L"BNet-Patcher - 删除已保存账号",
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        if (!session_ || session_->exiting() || exitingUi_) return;
+        const auto result = session_->deleteAccountSnapshot(id);
+        lastRenderSignature_.clear();
+        lastAccountListSignature_.clear();
+        renderSnapshotSafe("after_delete");
+        // Modal confirmation loop has already unwound (modalLoopDepth_ == 0) before showing any failure prompt.
+        if (!result.ok && result.code != "snapshot_not_found" && session_ && !session_->exiting() && !exitingUi_)
+        {
+            session_->showModalBox(hwnd_, bnp::widen(result.message).c_str(),
+                L"BNet-Patcher - 删除已保存账号", MB_OK | MB_ICONWARNING);
+        }
     }
 
     void MainWindow::showCaptureAccountDialog()
