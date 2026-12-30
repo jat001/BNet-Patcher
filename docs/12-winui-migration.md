@@ -204,24 +204,24 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,369,088 |
+| `BNet-Patcher.exe` | 1,371,136 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
 | `MainWindow.xbf` | 10,582 |
 | `BNet-Patcher.pri` | 12,152 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **1,943,705（约 1.854 MiB / 1,898.15 KiB）** |
+| **合计（7 个文件，2 个目录）** | **1,945,753（约 1.856 MiB / 1,900.15 KiB）** |
 
 其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest`、内嵌品牌图标 `app.ico`、账号切换与 BattleTag 只读读取模块后实测）：
 
-- 核心 EXE + x86 插件 = `1,517,568` 字节（约 1.447 MiB）。
+- 核心 EXE + x86 插件 = `1,519,616` 字节（约 1.449 MiB）。
 - PRI + XBF 合计 `23,426` 字节（约 22.88 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录；BattleTag 读取使用 Windows 10+ 系统自带 `winsqlite3.dll` 运行时动态加载，不捆绑 SQLite 库或 DLL。
 - 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.87%**。
 - 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与索引（同样属于运行时生成数据）。**注意：`build/app/` 是由构建系统拥有的暂存目录，`StageWinUiApp.cmake` 每次暂存都会整体重建它**；需要长期运行或保存账号快照时请把 `build/app/` 复制到其他目录使用。仓库内测试脚本一律复制 `build/app/` 到 `build/test-output/` 下运行（含 `test-cli.ps1`，因 `--scan` 也会在 EXE 目录生成默认 `settings.json`），不直接执行 `build/app/` 内的 EXE。
 
-研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.854 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；昵称预填修复前为 1,937,049 字节 / 约 1.847 MiB，仅作历史记录。）
+研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.856 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；昵称预填时机修复后、默认归属修正前为 1,943,705 字节 / 约 1.854 MiB，仅作历史记录。）
 
 ### 4.2 二进制依赖（`dumpbin` 实测）
 

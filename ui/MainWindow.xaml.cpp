@@ -1106,21 +1106,34 @@ namespace winrt::BNetPatcher::implementation
             updateTagHint(L"", text);
         });
 
-        // Initial prefill: main selected saved account if any, otherwise Battle.net current primary login.
+        // "Save current account" defaults to Battle.net's current login (primaryLogin), matching the card's
+        // "战网当前" line and the tray action — never the main switcher dropdown's selected target profile.
         // Applied in Opened once the editable ComboBox template and TextBox exist in the visual tree.
         std::string initialLogin = accState.primaryLogin;
-        const auto mainSelectedId = selectedAccountId();
-        for (const auto& item : savedAccounts)
+        if (bnp::canonicalAccountLogin(initialLogin).empty() && !candidateLogins.empty())
         {
-            if (item.id == mainSelectedId) initialLogin = item.login;
+            initialLogin = candidateLogins.front();
         }
 
-        dialog.Opened([accountPicker, initialLogin, applyLoginPrefill, guard](auto&&, auto&&) mutable {
+        dialog.Opened([this, accountPicker, tagPicker, aliasBox, initialLogin,
+                       primaryLogin = accState.primaryLogin,
+                       initialTag = accState.primaryBattleTag, initialRegion = accState.primaryRegion,
+                       applyTagValue, updateTagHint, applyLoginPrefill, findAliasForLogin, guard](auto&&, auto&&) mutable {
             guard->suppressAccountChange = true;
             try
             {
                 accountPicker.Text(winrt::hstring(bnp::widen(initialLogin)));
-                applyLoginPrefill(initialLogin);
+                if (bnp::canonicalAccountLogin(initialLogin) == bnp::canonicalAccountLogin(primaryLogin) && !initialTag.empty())
+                {
+                    const std::wstring tagText = bnp::widen(initialTag);
+                    applyTagValue(tagPicker, tagText);
+                    updateTagHint(bnp::widen(initialRegion), tagText);
+                    aliasBox.Text(findAliasForLogin(initialLogin));
+                }
+                else
+                {
+                    applyLoginPrefill(initialLogin);
+                }
             }
             catch (...) {}
             guard->suppressAccountChange = false;
