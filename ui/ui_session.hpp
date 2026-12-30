@@ -37,6 +37,11 @@ public:
     bool launchAtLogin() const { return settings_.launchAtLogin; }
     std::string startupError() const { return startupError_; }
 
+    // Tracked Win32 modal MessageBox wrapper: while a modal message pump is running on the UI thread,
+    // timer ticks skip XAML rebuilds, new modal prompts are not stacked, and exit is deferred safely.
+    int showModalBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags);
+    int modalLoopDepth() const { return modalLoopDepth_; }
+
     void setOwnerWindow(HWND window) { ownerWindow_ = window; }
     void showStatus();
     void requestRescan();
@@ -66,6 +71,8 @@ private:
     std::unique_ptr<TrayApp> tray_;
     HWND ownerWindow_ = nullptr;
     bool exiting_ = false;
+    bool pendingExit_ = false;
+    int modalLoopDepth_ = 0;
     bool shutdownDone_ = false;
     std::string startupError_;
 };

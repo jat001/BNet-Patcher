@@ -2,6 +2,7 @@
 #include "MainWindow.xaml.h"
 
 #include "host_context.hpp"
+#include "logger.hpp"
 #include "status_text.hpp"
 #include "utility.hpp"
 
@@ -364,60 +365,87 @@ namespace winrt::BNetPatcher::implementation
         }
     }
 
+    struct MainWindow::CaptureDialogState
+    {
+        winrt::Microsoft::UI::Xaml::Controls::ContentDialog dialog{ nullptr };
+        winrt::Windows::Foundation::IAsyncOperation<winrt::Microsoft::UI::Xaml::Controls::ContentDialogResult> op{ nullptr };
+    };
+
     MainWindow::MainWindow()
     {
         InitializeComponent();
         Title(L"BNet-Patcher");
 
-        ProductRows().SizeChanged([this](auto&&, auto&&) { syncHeaderWidth(); });
-        ProductScroll().SizeChanged([this](auto&&, auto&&) { syncHeaderWidth(); });
+        ProductRows().SizeChanged([this](auto&&, auto&&) {
+            try { if (!exitingUi_) syncHeaderWidth(); } catch (...) {}
+        });
+        ProductScroll().SizeChanged([this](auto&&, auto&&) {
+            try { if (!exitingUi_) syncHeaderWidth(); } catch (...) {}
+        });
         RootGrid().ActualThemeChanged([this](auto&&, auto&&) {
-            lastRenderSignature_.clear();
-            lastAccountListSignature_.clear();
-            renderSnapshot();
+            try {
+                if (exitingUi_) return;
+                lastRenderSignature_.clear();
+                lastAccountListSignature_.clear();
+                productStructureSig_.clear();
+                renderSnapshotSafe("theme_changed");
+            } catch (...) {}
         });
 
         RescanButton().Click([this](auto&&, auto&&) {
-            if (session_) session_->requestRescan();
+            try { if (session_ && !exitingUi_) session_->requestRescan(); } catch (...) {}
         });
         PauseButton().Click([this](auto&&, auto&&) {
-            if (session_) {
-                session_->togglePause();
-                renderSnapshot();
-            }
+            try {
+                if (session_ && !exitingUi_) {
+                    session_->togglePause();
+                    renderSnapshotSafe("pause_click");
+                }
+            } catch (...) {}
         });
         LogsButton().Click([this](auto&&, auto&&) {
-            if (session_) session_->openLogs();
+            try { if (session_ && !exitingUi_) session_->openLogs(); } catch (...) {}
         });
         StartupButton().Click([this](auto&&, auto&&) {
-            if (session_) {
-                session_->toggleStartup();
-                renderSnapshot();
-            }
+            try {
+                if (session_ && !exitingUi_) {
+                    session_->toggleStartup();
+                    renderSnapshotSafe("startup_click");
+                }
+            } catch (...) {}
         });
-        AccountSwitchButton().Click([this](auto&&, auto&&) { confirmSwitchSelectedAccount(); });
-        AccountCaptureButton().Click([this](auto&&, auto&&) { showCaptureAccountDialog(); });
+        AccountSwitchButton().Click([this](auto&&, auto&&) {
+            try {
+                if (!exitingUi_ && (!session_ || session_->modalLoopDepth() == 0)) confirmSwitchSelectedAccount();
+            } catch (const winrt::hresult_error& e) { logUiException("switch_click", e.code().value); }
+            catch (...) { logUiException("switch_click_unknown", -2); }
+        });
+        AccountCaptureButton().Click([this](auto&&, auto&&) {
+            try {
+                if (!exitingUi_ && (!session_ || session_->modalLoopDepth() == 0)) showCaptureAccountDialog();
+            } catch (const winrt::hresult_error& e) { logUiException("capture_click", e.code().value); }
+            catch (...) { logUiException("capture_click_unknown", -2); }
+        });
 
         Activated([this](auto&&, auto&&) {
-            if (!hostInitialized_) {
-                hostInitialized_ = true;
-                initializeHostWindow();
-            }
+            try {
+                if (!hostInitialized_ && !exitingUi_) {
+                    hostInitialized_ = true;
+                    initializeHostWindow();
+                }
+            } catch (const winrt::hresult_error& e) { logUiException("activated", e.code().value); }
+            catch (...) { logUiException("activated_unknown", -2); }
         });
     }
 
     MainWindow::~MainWindow()
     {
-        if (timer_)
-        {
-            timer_.Stop();
-            timer_ = nullptr;
-        }
-        if (captureDialogOp_)
-        {
-            try { captureDialogOp_.Cancel(); } catch (...) {}
-            captureDialogOp_ = nullptr;
-        }
+        exitingUi_ = true;
+        if (uiAlive_) *uiAlive_ = false;
+        try { if (timer_) timer_.Stop(); } catch (...) {}
+        timer_ = nullptr;
+        // Never cancel a ContentDialog async operation on an already-closing window. It is hidden beforehand.
+        try { captureState_.reset(); } catch (...) {}
         session_.reset();
         if (subclassAttached_ && hwnd_ && IsWindow(hwnd_))
         {
@@ -461,16 +489,26 @@ namespace winrt::BNetPatcher::implementation
         }
 
         bnp::UiSessionCallbacks callbacks;
-        callbacks.showWindow = [this] { showWindowNow(); };
+        callbacks.showWindow = [this] {
+            try { if (!exitingUi_) showWindowNow(); } catch (...) {}
+        };
         callbacks.exitWindow = [this] {
+            if (exitingUi_) return;
+            exitingUi_ = true;
             allowClose_ = true;
+            if (uiAlive_) *uiAlive_ = false;
             if (timer_)
             {
-                timer_.Stop();
+                try { timer_.Stop(); } catch (...) {}
+                timer_ = nullptr;
             }
+            try { closeCaptureDialogSafely(); } catch (...) {}
+            // Controller/Tray were already shut down and released by UiSession::shutdown(). UiSession itself
+            // is released in ~MainWindow so we never destroy UiSession inside its own member function call.
+            // Let XAML complete Window.Close() and Application.Exit() in order. Posting WM_QUIT here used to
+            // interrupt XAML's modal/teardown pumps mid-close (observed WinUIEdit/TSF crash).
             try { Close(); } catch (...) {}
-            winrt::Microsoft::UI::Xaml::Application::Current().Exit();
-            PostQuitMessage(0);
+            try { winrt::Microsoft::UI::Xaml::Application::Current().Exit(); } catch (...) {}
         };
 
         const auto& context = bnp::getHostLaunchContext();
@@ -487,18 +525,47 @@ namespace winrt::BNetPatcher::implementation
             return;
         }
 
-        renderSnapshot();
+        renderSnapshotSafe("init_render");
 
         timer_ = winrt::Microsoft::UI::Xaml::DispatcherTimer();
         timer_.Interval(TimeSpan{ 5'000'000 }); // 500 ms on the UI thread
         timer_.Tick([this](auto&&, auto&&) {
-            if (session_ && !session_->exiting())
+            if (!session_ || session_->exiting() || exitingUi_) return;
+            try
             {
+                // While a Win32 modal MessageBox loop is active on the UI thread, do not pump tray logic or
+                // rebuild XAML trees inside the nested message loop.
+                if (session_->modalLoopDepth() > 0) return;
                 session_->tick();
+                if (!session_ || session_->exiting() || exitingUi_) return;
+                if (session_->modalLoopDepth() > 0) return;
+                bool captureDialogBusy = false;
+                if (captureState_ && captureState_->op)
+                {
+                    try { captureDialogBusy = captureState_->op.Status() == winrt::Windows::Foundation::AsyncStatus::Started; }
+                    catch (...) { captureDialogBusy = false; }
+                }
+                if (!captureDialogBusy) captureState_.reset();
+                if (!pendingCaptureError_.empty() && !captureDialogBusy)
+                {
+                    const std::wstring err = pendingCaptureError_;
+                    pendingCaptureError_.clear();
+                    session_->showModalBox(hwnd_, err.c_str(), L"BNet-Patcher - 保存当前登录账号",
+                        MB_OK | MB_ICONWARNING);
+                    return;
+                }
                 if (hwnd_ && IsWindowVisible(hwnd_))
                 {
-                    renderSnapshot();
+                    renderSnapshotSafe("timer_tick");
                 }
+            }
+            catch (const winrt::hresult_error& e)
+            {
+                logUiException("timer_tick", e.code().value);
+            }
+            catch (...)
+            {
+                logUiException("timer_tick_unknown", -2);
             }
         });
         timer_.Start();
@@ -514,6 +581,11 @@ namespace winrt::BNetPatcher::implementation
         auto* self = reinterpret_cast<MainWindow*>(referenceData);
         if (message == WM_CLOSE && self && !self->allowClose_)
         {
+            // Close open popups/dialogs cleanly before hiding HWND so XAML never owns an open popup on a
+            // hidden window, and keep AppWindow visibility state in sync with Win32 visibility.
+            try { self->closeCaptureDialogSafely(); } catch (...) {}
+            try { if (self->AccountComboBox()) self->AccountComboBox().IsDropDownOpen(false); } catch (...) {}
+            try { if (self->appWindow_) self->appWindow_.Hide(); } catch (...) {}
             ShowWindow(window, SW_HIDE);
             return 0;
         }
@@ -537,11 +609,11 @@ namespace winrt::BNetPatcher::implementation
 
     void MainWindow::showWindowNow()
     {
-        if (!hwnd_) return;
-        renderSnapshot();
+        if (!hwnd_ || exitingUi_) return;
         if (appWindow_) appWindow_.Show();
         ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(hwnd_);
+        renderSnapshotSafe("show_window");
     }
 
     void MainWindow::syncHeaderWidth()
@@ -550,6 +622,52 @@ namespace winrt::BNetPatcher::implementation
         {
             const double width = ProductRows().ActualWidth() - ROW_HORIZONTAL_PADDING;
             if (width > 0) ColumnHeaderGrid().Width(width);
+        }
+    }
+
+    void MainWindow::logUiException(std::string_view handler, long hresultCode)
+    {
+        try
+        {
+            const auto& ctx = bnp::getHostLaunchContext();
+            bnp::Logger logger(ctx.directory / L"logs", ctx.settings.logMaximumBytes, ctx.settings.logRetainedFiles);
+            char hex[24]{};
+            sprintf_s(hex, "0x%08lX", static_cast<unsigned long>(hresultCode));
+            logger.log("ui_exception_caught", {{"handler", std::string(handler)}, {"hresult", hex}});
+        }
+        catch (...) {}
+    }
+
+    void MainWindow::renderSnapshotSafe(std::string_view handler)
+    {
+        if (rendering_ || exitingUi_) return;
+        rendering_ = true;
+        try
+        {
+            renderSnapshot();
+            rendering_ = false;
+        }
+        catch (const winrt::hresult_error& e)
+        {
+            rendering_ = false;
+            logUiException(handler, e.code().value);
+        }
+        catch (...)
+        {
+            rendering_ = false;
+            logUiException(handler, -2);
+        }
+    }
+
+    void MainWindow::closeCaptureDialogSafely()
+    {
+        if (captureState_)
+        {
+            auto st = captureState_;
+            captureState_.reset();
+            try { if (st->dialog) st->dialog.Hide(); } catch (...) {}
+            try { st->op = nullptr; } catch (...) {}
+            try { st->dialog = nullptr; } catch (...) {}
         }
     }
 
@@ -692,7 +810,6 @@ namespace winrt::BNetPatcher::implementation
             : L"语言安装、移除及文本/语音选择由战网管理。全球版和 PTR/Beta 不会被修改。");
 
         auto rows = ProductRows().Children();
-        rows.Clear();
         std::size_t protectedCount = 0;
         for (const auto& item : snap.products)
         {
@@ -700,64 +817,158 @@ namespace winrt::BNetPatcher::implementation
         }
 
         const std::size_t total = snap.products.size();
-        for (std::size_t index = 0; index < total; ++index)
+        // Only tear down and recreate row containers when product identities/theme actually change.
+        // Status/refresh changes update Text/Brush in place so open ToolTips and pointer-over elements
+        // are never destroyed underneath XAML (which caused 0x80070490 Element not found in callbacks).
+        std::wostringstream structSig;
+        structSig << L"dark=" << (dark ? 1 : 0) << L";";
+        for (const auto& item : snap.products)
         {
-            const auto& item = snap.products[index];
-            Border row;
-            row.MinHeight(44);
-            row.Padding(Thickness{ 16, 0, 14, 0 });
-            row.HorizontalAlignment(HorizontalAlignment::Stretch);
-            row.BorderThickness(index + 1 == total
-                ? Thickness{ 0, 0, 0, 0 }
-                : Thickness{ 0, 0, 0, 1 });
-            row.BorderBrush(brush(dark ? Color{ 22, 255, 255, 255 } : Color{ 16, 0, 0, 0 }));
+            structSig << bnp::widen(item.product.uid) << L",";
+        }
+        bool rebuildRows = (rows.Size() != total) || (structSig.str() != productStructureSig_);
 
-            SolidColorBrush normalBrush;
-            setSolidBrushColor(normalBrush, Color{ 0, 0, 0, 0 });
-            SolidColorBrush hoverBrush;
-            setSolidBrushColor(hoverBrush, dark ? Color{ 14, 255, 255, 255 } : Color{ 10, 0, 0, 0 });
-            row.Background(normalBrush);
-            const auto weakRow = winrt::make_weak(row);
-            row.PointerEntered([weakRow, hoverBrush](auto&&, auto&&) {
-                if (auto strongRow = weakRow.get()) strongRow.Background(hoverBrush);
-            });
-            row.PointerExited([weakRow, normalBrush](auto&&, auto&&) {
-                if (auto strongRow = weakRow.get()) strongRow.Background(normalBrush);
-            });
-
-            AutomationProperties::SetAutomationId(row, winrt::hstring(L"ProductRow_") + bnp::widen(item.product.uid));
-            AutomationProperties::SetName(row, bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product)));
-
-            Grid rowGrid;
-            rowGrid.ColumnSpacing(10);
-            setStarColumns(rowGrid);
-
-            const std::wstring displayName = bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product));
-            const std::wstring kindName = bnp::widen(bnp::productKindName(item.product.kind));
-            const std::wstring regionText = bnp::widen(bnp::regionName(item.product.region));
-            const std::wstring version = bnp::widen(item.product.version);
-            const std::wstring error = bnp::widen(item.error);
-
-            FrameworkElement cells[]{
-                makeTextCell(displayName, displayName, 0, 13.0, true, dark),
-                makeTextCell(kindName, kindName, 1, 12.0, false, dark),
-                makeRegionCell(item.product.region, regionText, dark),
-                makeTextCell(version.empty() ? L"—" : version, version, 3, 12.0, false, dark),
-                makeStatusCell(item, dark),
-                makeTextCell(error.empty() ? L"—" : error.substr(0, 120), error, 5, 12.0, false, dark),
-            };
-            if (!error.empty())
+        if (rebuildRows)
+        {
+            rows.Clear();
+            for (std::size_t index = 0; index < total; ++index)
             {
-                cells[5].as<TextBlock>().Foreground(brush(toneFor(ToneKind::Red, dark).text));
-            }
+                const auto& item = snap.products[index];
+                Border row;
+                row.MinHeight(44);
+                row.Padding(Thickness{ 16, 0, 14, 0 });
+                row.HorizontalAlignment(HorizontalAlignment::Stretch);
+                row.BorderThickness(index + 1 == total
+                    ? Thickness{ 0, 0, 0, 0 }
+                    : Thickness{ 0, 0, 0, 1 });
+                row.BorderBrush(brush(dark ? Color{ 22, 255, 255, 255 } : Color{ 16, 0, 0, 0 }));
 
-            for (int column = 0; column < 6; ++column)
-            {
-                Grid::SetColumn(cells[column], column);
-                rowGrid.Children().Append(cells[column]);
+                SolidColorBrush normalBrush;
+                setSolidBrushColor(normalBrush, Color{ 0, 0, 0, 0 });
+                SolidColorBrush hoverBrush;
+                setSolidBrushColor(hoverBrush, dark ? Color{ 14, 255, 255, 255 } : Color{ 10, 0, 0, 0 });
+                row.Background(normalBrush);
+                const auto weakRow = winrt::make_weak(row);
+                row.PointerEntered([weakRow, hoverBrush](auto&&, auto&&) {
+                    try { if (auto strongRow = weakRow.get()) strongRow.Background(hoverBrush); } catch (...) {}
+                });
+                row.PointerExited([weakRow, normalBrush](auto&&, auto&&) {
+                    try { if (auto strongRow = weakRow.get()) strongRow.Background(normalBrush); } catch (...) {}
+                });
+
+                AutomationProperties::SetAutomationId(row, winrt::hstring(L"ProductRow_") + bnp::widen(item.product.uid));
+                AutomationProperties::SetName(row, bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product)));
+
+                Grid rowGrid;
+                rowGrid.ColumnSpacing(10);
+                setStarColumns(rowGrid);
+
+                const std::wstring displayName = bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product));
+                const std::wstring kindName = bnp::widen(bnp::productKindName(item.product.kind));
+                const std::wstring regionText = bnp::widen(bnp::regionName(item.product.region));
+                const std::wstring version = bnp::widen(item.product.version);
+                const std::wstring error = bnp::widen(item.error);
+
+                FrameworkElement cells[]{
+                    makeTextCell(displayName, displayName, 0, 13.0, true, dark),
+                    makeTextCell(kindName, kindName, 1, 12.0, false, dark),
+                    makeRegionCell(item.product.region, regionText, dark),
+                    makeTextCell(version.empty() ? L"—" : version, version, 3, 12.0, false, dark),
+                    makeStatusCell(item, dark),
+                    makeTextCell(error.empty() ? L"—" : error.substr(0, 120), error, 5, 12.0, false, dark),
+                };
+                if (!error.empty())
+                {
+                    cells[5].as<TextBlock>().Foreground(brush(toneFor(ToneKind::Red, dark).text));
+                }
+
+                for (int column = 0; column < 6; ++column)
+                {
+                    Grid::SetColumn(cells[column], column);
+                    rowGrid.Children().Append(cells[column]);
+                }
+                row.Child(rowGrid);
+                rows.Append(row);
             }
-            row.Child(rowGrid);
-            rows.Append(row);
+            productStructureSig_ = structSig.str();
+        }
+        else
+        {
+            for (std::size_t index = 0; index < total; ++index)
+            {
+                try
+                {
+                    const auto& item = snap.products[index];
+                    const auto row = rows.GetAt(static_cast<uint32_t>(index)).as<Border>();
+                    const auto rowGrid = row.Child().as<Grid>();
+                    const auto ch = rowGrid.Children();
+
+                    ch.GetAt(0).as<TextBlock>().Text(bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product)));
+                    ch.GetAt(1).as<TextBlock>().Text(bnp::widen(bnp::productKindName(item.product.kind)));
+
+                    const std::wstring regionText = bnp::widen(bnp::regionName(item.product.region));
+                    auto regionCell = ch.GetAt(2);
+                    if (item.product.region == bnp::Region::CN)
+                    {
+                        const auto host = regionCell.try_as<Grid>();
+                        if (!host)
+                        {
+                            auto fresh = makeRegionCell(item.product.region, regionText, dark);
+                            Grid::SetColumn(fresh, 2);
+                            ch.RemoveAt(2);
+                            ch.InsertAt(2, fresh);
+                        }
+                        else
+                        {
+                            host.Children().GetAt(0).as<Border>().Child().as<TextBlock>().Text(regionText);
+                        }
+                    }
+                    else
+                    {
+                        if (auto tb = regionCell.try_as<TextBlock>()) tb.Text(regionText);
+                        else
+                        {
+                            auto fresh = makeRegionCell(item.product.region, regionText, dark);
+                            Grid::SetColumn(fresh, 2);
+                            ch.RemoveAt(2);
+                            ch.InsertAt(2, fresh);
+                        }
+                    }
+
+                    const std::wstring version = bnp::widen(item.product.version);
+                    ch.GetAt(3).as<TextBlock>().Text(version.empty() ? L"—" : version);
+
+                    const auto tone = toneFor(productToneKind(item.status), dark);
+                    const std::wstring fullStatus = bnp::productStatusLabel(item.status);
+                    const auto statusHost = ch.GetAt(4).as<Grid>();
+                    const auto pill = statusHost.Children().GetAt(0).as<Border>();
+                    const auto inner = pill.Child().as<Grid>();
+                    inner.Children().GetAt(0).as<Ellipse>().Fill(brush(tone.dot));
+                    const auto label = inner.Children().GetAt(1).as<TextBlock>();
+                    label.Text(winrt::hstring(shortProductStatusLabel(item.status)));
+                    label.Foreground(brush(tone.text));
+                    AutomationProperties::SetName(label, winrt::hstring(fullStatus));
+                    pill.Background(brush(tone.background));
+                    pill.BorderBrush(brush(tone.border));
+                    std::wstring tip = fullStatus;
+                    if (!item.error.empty()) tip += L"\n" + bnp::widen(item.error);
+                    setTooltip(pill, tip);
+
+                    const std::wstring error = bnp::widen(item.error);
+                    const auto errCell = ch.GetAt(5).as<TextBlock>();
+                    errCell.Text(error.empty() ? L"—" : error.substr(0, 120));
+                    errCell.Foreground(brush(!error.empty()
+                        ? toneFor(ToneKind::Red, dark).text
+                        : (dark ? Color{ 200, 255, 255, 255 } : Color{ 158, 0, 0, 0 })));
+                }
+                catch (...)
+                {
+                    // Fall back to a full structure rebuild on the next tick if a child layout changed.
+                    productStructureSig_.clear();
+                    lastRenderSignature_.clear();
+                    throw;
+                }
+            }
         }
 
         if (total == 0)
@@ -811,27 +1022,53 @@ namespace winrt::BNetPatcher::implementation
                 << bnp::widen(item.battleTag) << bnp::widen(item.region) << item.isPrimary << L';';
         }
         AccountComboBox().PlaceholderText(acc.accounts.empty() ? L"尚未保存可切换账号" : L"选择已保存的账号进行切换");
-        if (listSig.str() != lastAccountListSignature_)
+        // Never clear/rebuild a ComboBox's items while its dropdown popup is open; defer to next tick after close.
+        if (listSig.str() != lastAccountListSignature_ && !AccountComboBox().IsDropDownOpen())
         {
             lastAccountListSignature_ = listSig.str();
             updatingAccountCombo_ = true;
-            auto items = AccountComboBox().Items();
-            items.Clear();
-            int selectIndex = -1;
-            int index = 0;
-            for (const auto& item : acc.accounts)
+            try
             {
-                ComboBoxItem option;
-                option.Content(winrt::box_value(winrt::hstring(accountListLabel(item))));
-                option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
-                option.MinHeight(30);
-                AutomationProperties::SetName(option, winrt::hstring(bnp::widen(item.login)));
-                items.Append(option);
-                if (item.id == desiredId) selectIndex = index;
-                ++index;
+                auto items = AccountComboBox().Items();
+                if (items.Size() == acc.accounts.size())
+                {
+                    // Reuse ComboBoxItem containers in place (preserves focus, popup and item identities).
+                    for (std::size_t i = 0; i < acc.accounts.size(); ++i)
+                    {
+                        const auto& item = acc.accounts[i];
+                        auto option = items.GetAt(static_cast<uint32_t>(i)).as<ComboBoxItem>();
+                        option.Content(winrt::box_value(winrt::hstring(accountListLabel(item))));
+                        option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
+                        option.MinHeight(30);
+                        AutomationProperties::SetName(option, winrt::hstring(bnp::widen(item.login)));
+                    }
+                }
+                else
+                {
+                    items.Clear();
+                    for (const auto& item : acc.accounts)
+                    {
+                        ComboBoxItem option;
+                        option.Content(winrt::box_value(winrt::hstring(accountListLabel(item))));
+                        option.Tag(winrt::box_value(winrt::hstring(bnp::widen(item.id))));
+                        option.MinHeight(30);
+                        AutomationProperties::SetName(option, winrt::hstring(bnp::widen(item.login)));
+                        items.Append(option);
+                    }
+                }
+                int selectIndex = -1;
+                for (std::size_t i = 0; i < acc.accounts.size(); ++i)
+                {
+                    if (acc.accounts[i].id == desiredId) { selectIndex = static_cast<int>(i); break; }
+                }
+                if (selectIndex < 0 && items.Size() > 0) selectIndex = 0;
+                if (AccountComboBox().SelectedIndex() != selectIndex) AccountComboBox().SelectedIndex(selectIndex);
             }
-            if (selectIndex < 0 && items.Size() > 0) selectIndex = 0;
-            AccountComboBox().SelectedIndex(selectIndex);
+            catch (...)
+            {
+                lastAccountListSignature_.clear();
+                throw;
+            }
             updatingAccountCombo_ = false;
         }
 
@@ -871,40 +1108,41 @@ namespace winrt::BNetPatcher::implementation
 
     void MainWindow::confirmSwitchSelectedAccount()
     {
-        if (!session_ || !hwnd_) return;
+        if (!session_ || !hwnd_ || session_->modalLoopDepth() > 0) return;
         const auto id = selectedAccountId();
         const auto accounts = session_->snapshot().accounts.accounts;
         const auto it = std::find_if(accounts.begin(), accounts.end(),
             [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
         if (it == accounts.end())
         {
-            MessageBoxW(hwnd_, L"请先选择要切换的战网账号。", L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
+            session_->showModalBox(hwnd_, L"请先选择要切换的战网账号。", L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
             return;
         }
         if (!it->hasSnapshot)
         {
-            MessageBoxW(hwnd_, L"该账号尚未收录凭据。请先在战网登录该账号并勾选“保持登录”，再点击“保存当前账号”。",
+            session_->showModalBox(hwnd_, L"该账号尚未收录凭据。请先在战网登录该账号并勾选“保持登录”，再点击“保存当前账号”。",
                 L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
             return;
         }
         const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
         const std::wstring prompt = L"确定切换到战网账号：" + label + L" ？\n\n"
             L"将关闭并重启战网客户端并登录所选账号（不读取密码；有游戏运行时会自动拒绝切换）。\n是否继续？";
-        if (MessageBoxW(hwnd_, prompt.c_str(), L"BNet-Patcher - 切换战网账号",
+        if (session_->showModalBox(hwnd_, prompt.c_str(), L"BNet-Patcher - 切换战网账号",
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
         session_->requestAccountSwitch(id);
         lastRenderSignature_.clear();
-        renderSnapshot();
+        renderSnapshotSafe("after_switch_request");
     }
 
     void MainWindow::showCaptureAccountDialog()
     {
-        if (!session_ || !hwnd_) return;
+        if (!session_ || !hwnd_ || session_->modalLoopDepth() > 0) return;
         try
         {
-            if (captureDialogOp_ &&
-                captureDialogOp_.Status() == winrt::Windows::Foundation::AsyncStatus::Started) return;
+            if (captureState_ && captureState_->op &&
+                captureState_->op.Status() == winrt::Windows::Foundation::AsyncStatus::Started) return;
         } catch (...) {}
+        captureState_.reset();
 
         const auto accState = session_->snapshot().accounts;
         const auto savedAccounts = accState.accounts;
@@ -996,72 +1234,87 @@ namespace winrt::BNetPatcher::implementation
             return text ? std::wstring(*text) : std::wstring{};
         };
 
-        auto updateTagHint = [tagHint, accState](const std::wstring& overrideRegion, const std::wstring& tagText) mutable {
-            const std::string tag = trimText(bnp::narrow(winrt::hstring(tagText)));
-            if (!overrideRegion.empty())
+        // Use weak references to dialog controls inside every event lambda so handlers never create
+        // self-owning cycles (which previously leaked editable ComboBoxes and their WinUIEdit/TSF text stores
+        // and let handlers touch detached controls). A shared alive token protects MainWindow/session access.
+        const auto weakHint = winrt::make_weak(tagHint);
+        const auto weakEmail = winrt::make_weak(accountPicker);
+        const auto weakTag = winrt::make_weak(tagPicker);
+        const auto uiAlive = uiAlive_;
+
+        auto updateTagHint = [weakHint, accState](const std::wstring& overrideRegion, const std::wstring& tagText) mutable {
+            try
             {
-                tagHint.Text(L"推断参考区域：" + overrideRegion + L"（昵称请以战网左上角显示为准）");
-                return;
-            }
-            if (tag.empty())
-            {
-                tagHint.Text(L"BattleTag 可留空，或从下拉选择本机战网缓存中的昵称。");
-                return;
-            }
-            std::vector<std::string> regions;
-            for (const auto& opt : accState.availableBattleTags)
-            {
-                if (opt.battleTag == tag && !opt.region.empty() &&
-                    std::find(regions.begin(), regions.end(), opt.region) == regions.end())
+                auto tagHint = weakHint.get();
+                if (!tagHint) return;
+                const std::string tag = trimText(bnp::narrow(winrt::hstring(tagText)));
+                if (!overrideRegion.empty())
                 {
-                    regions.push_back(opt.region);
+                    tagHint.Text(L"推断参考区域：" + overrideRegion + L"（昵称请以战网左上角显示为准）");
+                    return;
                 }
+                if (tag.empty())
+                {
+                    tagHint.Text(L"BattleTag 可留空，或从下拉选择本机战网缓存中的昵称。");
+                    return;
+                }
+                std::vector<std::string> regions;
+                for (const auto& opt : accState.availableBattleTags)
+                {
+                    if (opt.battleTag == tag && !opt.region.empty() &&
+                        std::find(regions.begin(), regions.end(), opt.region) == regions.end())
+                    {
+                        regions.push_back(opt.region);
+                    }
+                }
+                if (regions.empty())
+                {
+                    tagHint.Text(L"未匹配到本机缓存昵称（将按你填写的文字保存标签）。");
+                    return;
+                }
+                std::wstring text = L"本机缓存匹配区域：";
+                for (std::size_t i = 0; i < regions.size(); ++i)
+                {
+                    if (i) text += L"、";
+                    text += bnp::widen(regions[i]);
+                }
+                tagHint.Text(text);
             }
-            if (regions.empty())
-            {
-                tagHint.Text(L"未匹配到本机缓存昵称（将按你填写的文字保存标签）。");
-                return;
-            }
-            std::wstring text = L"本机缓存匹配区域：";
-            for (std::size_t i = 0; i < regions.size(); ++i)
-            {
-                if (i) text += L"、";
-                text += bnp::widen(regions[i]);
-            }
-            tagHint.Text(text);
+            catch (...) {}
         };
 
         // Editable ComboBox syncs TextBox.Text from SelectedItem when its template loads, so assigning
         // only Text before ShowAsync gets wiped on open. Set SelectedItem + Text together after Opened.
         auto applyTagValue = [guard, itemTextOf](winrt::Microsoft::UI::Xaml::Controls::ComboBox const& picker,
                                                  const std::wstring& value) mutable {
-            winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem matched{ nullptr };
-            if (!value.empty())
-            {
-                for (uint32_t i = 0; i < picker.Items().Size(); ++i)
-                {
-                    const auto item = picker.Items().GetAt(i).try_as<winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem>();
-                    if (item && itemTextOf(item) == value)
-                    {
-                        matched = item;
-                        break;
-                    }
-                }
-            }
-            guard->updatingTag = true;
+            struct TagFlagGuard { bool& f; explicit TagFlagGuard(bool& v) : f(v) { f = true; } ~TagFlagGuard() { f = false; } };
             try
             {
+                winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem matched{ nullptr };
+                if (!value.empty())
+                {
+                    for (uint32_t i = 0; i < picker.Items().Size(); ++i)
+                    {
+                        const auto item = picker.Items().GetAt(i).try_as<winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem>();
+                        if (item && itemTextOf(item) == value)
+                        {
+                            matched = item;
+                            break;
+                        }
+                    }
+                }
+                TagFlagGuard flag(guard->updatingTag);
                 picker.SelectedItem(matched);
                 picker.Text(winrt::hstring(value));
             }
             catch (...) {}
-            guard->updatingTag = false;
         };
 
         TextBox aliasBox;
         aliasBox.Header(winrt::box_value(L"备注（可选）"));
         aliasBox.PlaceholderText(L"如：主号、小号（仅保存在本机）");
         aliasBox.MaxLength(32);
+        const auto weakAliasBox = winrt::make_weak(aliasBox);
 
         auto findAliasForLogin = [savedAccounts](const std::string& login) -> std::wstring {
             const auto canonical = bnp::canonicalAccountLogin(login);
@@ -1073,55 +1326,81 @@ namespace winrt::BNetPatcher::implementation
             return {};
         };
 
-        auto applyLoginPrefill = [this, tagPicker, aliasBox, applyTagValue, updateTagHint, findAliasForLogin](const std::string& login) mutable {
-            const auto suggestion = session_ ? session_->suggestBattleTag(login) : bnp::BattleTagSuggestion{};
-            const std::wstring tagText = bnp::widen(suggestion.battleTag);
-            applyTagValue(tagPicker, tagText);
-            updateTagHint(bnp::widen(suggestion.region), tagText);
-            aliasBox.Text(findAliasForLogin(login));
+        auto applyLoginPrefill = [weakTag, weakAliasBox, uiAlive, rawSession = session_.get(),
+                                  applyTagValue, updateTagHint, findAliasForLogin](const std::string& login) mutable {
+            try
+            {
+                if (!uiAlive || !*uiAlive || !rawSession) return;
+                auto tagPicker = weakTag.get();
+                auto aliasBox = weakAliasBox.get();
+                if (!tagPicker || !aliasBox) return;
+                const auto suggestion = rawSession->suggestBattleTag(login);
+                const std::wstring tagText = bnp::widen(suggestion.battleTag);
+                applyTagValue(tagPicker, tagText);
+                updateTagHint(bnp::widen(suggestion.region), tagText);
+                aliasBox.Text(findAliasForLogin(login));
+            }
+            catch (...) {}
         };
 
-        accountPicker.SelectionChanged([accountPicker, guard, applyLoginPrefill](auto&&, auto&&) mutable {
-            if (guard->suppressAccountChange) return;
-            const std::string login = trimText(bnp::narrow(accountPicker.Text()));
-            if (bnp::canonicalAccountLogin(login).empty()) return;
-            applyLoginPrefill(login);
+        accountPicker.SelectionChanged([guard, applyLoginPrefill](auto&& sender, auto&&) mutable {
+            try
+            {
+                if (guard->suppressAccountChange) return;
+                const auto accountPicker = sender.as<winrt::Microsoft::UI::Xaml::Controls::ComboBox>();
+                if (!accountPicker) return;
+                const std::string login = trimText(bnp::narrow(accountPicker.Text()));
+                if (bnp::canonicalAccountLogin(login).empty()) return;
+                applyLoginPrefill(login);
+            }
+            catch (...) {}
         });
 
-        tagPicker.SelectionChanged([tagPicker, updateTagHint, itemTextOf, guard](auto&&, auto&&) mutable {
-            if (guard->updatingTag) return;
-            std::wstring text;
-            const auto selectedItem = tagPicker.SelectedItem();
-            const auto selected = selectedItem
-                ? selectedItem.try_as<winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem>()
-                : winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem{ nullptr };
-            if (selected) text = itemTextOf(selected);
-            if (text.empty()) text = std::wstring(tagPicker.Text());
-            if (selected && !text.empty())
+        tagPicker.SelectionChanged([updateTagHint, itemTextOf, guard](auto&& sender, auto&&) mutable {
+            try
             {
-                guard->updatingTag = true;
-                try { tagPicker.Text(winrt::hstring(text)); } catch (...) {}
-                guard->updatingTag = false;
+                if (guard->updatingTag) return;
+                const auto tagPicker = sender.as<winrt::Microsoft::UI::Xaml::Controls::ComboBox>();
+                if (!tagPicker) return;
+                std::wstring text;
+                const auto selectedItem = tagPicker.SelectedItem();
+                const auto selected = selectedItem
+                    ? selectedItem.try_as<winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem>()
+                    : winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem{ nullptr };
+                if (selected) text = itemTextOf(selected);
+                if (text.empty()) text = std::wstring(tagPicker.Text());
+                if (selected && !text.empty())
+                {
+                    guard->updatingTag = true;
+                    try { tagPicker.Text(winrt::hstring(text)); } catch (...) {}
+                    guard->updatingTag = false;
+                }
+                updateTagHint(L"", text);
             }
-            updateTagHint(L"", text);
+            catch (...) {}
         });
 
         // "Save current account" defaults to Battle.net's current login (primaryLogin), matching the card's
         // "战网当前" line and the tray action — never the main switcher dropdown's selected target profile.
-        // Applied in Opened once the editable ComboBox template and TextBox exist in the visual tree.
         std::string initialLogin = accState.primaryLogin;
         if (bnp::canonicalAccountLogin(initialLogin).empty() && !candidateLogins.empty())
         {
             initialLogin = candidateLogins.front();
         }
 
-        dialog.Opened([this, accountPicker, tagPicker, aliasBox, initialLogin,
+        dialog.Opened([weakEmail, weakTag, weakAliasBox, initialLogin,
                        primaryLogin = accState.primaryLogin,
                        initialTag = accState.primaryBattleTag, initialRegion = accState.primaryRegion,
-                       applyTagValue, updateTagHint, applyLoginPrefill, findAliasForLogin, guard](auto&&, auto&&) mutable {
-            guard->suppressAccountChange = true;
+                       applyTagValue, updateTagHint, applyLoginPrefill, findAliasForLogin, guard, uiAlive](auto&&, auto&&) mutable {
+            struct OpenFlagGuard { bool& f; explicit OpenFlagGuard(bool& v) : f(v) { f = true; } ~OpenFlagGuard() { f = false; } };
+            OpenFlagGuard flag(guard->suppressAccountChange);
             try
             {
+                if (!uiAlive || !*uiAlive) return;
+                auto accountPicker = weakEmail.get();
+                auto tagPicker = weakTag.get();
+                auto aliasBox = weakAliasBox.get();
+                if (!accountPicker || !tagPicker || !aliasBox) return;
                 accountPicker.Text(winrt::hstring(bnp::widen(initialLogin)));
                 if (bnp::canonicalAccountLogin(initialLogin) == bnp::canonicalAccountLogin(primaryLogin) && !initialTag.empty())
                 {
@@ -1136,7 +1415,6 @@ namespace winrt::BNetPatcher::implementation
                 }
             }
             catch (...) {}
-            guard->suppressAccountChange = false;
         });
 
         content.Children().Append(info);
@@ -1148,36 +1426,67 @@ namespace winrt::BNetPatcher::implementation
         content.Children().Append(aliasBox);
         dialog.Content(content);
 
-        dialog.PrimaryButtonClick([this, accountPicker, tagPicker, aliasBox](auto&&, auto&&) {
-            if (!session_) return;
-            const std::string login = trimText(bnp::narrow(accountPicker.Text()));
-            const std::string alias = bnp::narrow(aliasBox.Text());
-            const std::string tag = trimText(bnp::narrow(tagPicker.Text()));
-            std::uint64_t accountLo = 0;
+        dialog.PrimaryButtonClick([this, weakEmail, weakTag, weakAliasBox, uiAlive](auto&&, auto&&) {
+            if (!uiAlive || !*uiAlive || !session_) return;
             try
             {
-                const auto selectedTag = tagPicker.SelectedItem()
-                    ? tagPicker.SelectedItem().try_as<ComboBoxItem>() : nullptr;
-                if (selectedTag && selectedTag.Content())
+                auto accountPicker = weakEmail.get();
+                auto tagPicker = weakTag.get();
+                auto aliasBox = weakAliasBox.get();
+                if (!accountPicker || !tagPicker || !aliasBox) return;
+                const std::string login = trimText(bnp::narrow(accountPicker.Text()));
+                const std::string alias = bnp::narrow(aliasBox.Text());
+                const std::string tag = trimText(bnp::narrow(tagPicker.Text()));
+                std::uint64_t accountLo = 0;
+                try
                 {
-                    const auto selectedContent = selectedTag.Content().try_as<winrt::hstring>();
-                    if (selectedContent && *selectedContent == tagPicker.Text())
+                    const auto selectedTag = tagPicker.SelectedItem()
+                        ? tagPicker.SelectedItem().try_as<ComboBoxItem>() : nullptr;
+                    if (selectedTag && selectedTag.Content())
                     {
-                        const auto tagValue = selectedTag.Tag();
-                        if (tagValue) accountLo = std::stoull(bnp::narrow(winrt::unbox_value<winrt::hstring>(tagValue)));
+                        const auto selectedContent = selectedTag.Content().try_as<winrt::hstring>();
+                        if (selectedContent && *selectedContent == tagPicker.Text())
+                        {
+                            const auto tagValue = selectedTag.Tag();
+                            if (tagValue) accountLo = std::stoull(bnp::narrow(winrt::unbox_value<winrt::hstring>(tagValue)));
+                        }
                     }
-                }
-            } catch (...) { accountLo = 0; }
+                } catch (...) { accountLo = 0; }
 
-            const auto result = session_->captureAccountByLogin(login, alias, tag, accountLo);
-            lastRenderSignature_.clear();
-            renderSnapshot();
-            if (!result.ok && hwnd_) {
-                MessageBoxW(hwnd_, bnp::widen(result.message).c_str(),
-                    L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONWARNING);
+                const auto result = session_->captureAccountByLogin(login, alias, tag, accountLo);
+                lastRenderSignature_.clear();
+                renderSnapshotSafe("after_capture");
+                // Never show a Win32 modal MessageBox inside PrimaryButtonClick while ContentDialog is closing.
+                // Timer tick displays it once dialog is fully closed and no modal loop is active.
+                if (!result.ok) {
+                    pendingCaptureError_ = bnp::widen(result.message);
+                }
+            }
+            catch (const winrt::hresult_error& e)
+            {
+                logUiException("capture_primary", e.code().value);
+            }
+            catch (...)
+            {
+                logUiException("capture_primary_unknown", -2);
             }
         });
 
-        captureDialogOp_ = dialog.ShowAsync();
+        auto state = std::make_shared<CaptureDialogState>();
+        state->dialog = dialog;
+        state->op = dialog.ShowAsync();
+        captureState_ = state;
+        const std::weak_ptr<CaptureDialogState> weakState(state);
+        // Closed only clears weak state; never touches MainWindow or dialog itself, so zero reference cycle.
+        dialog.Closed([weakState](auto&&, auto&&) mutable {
+            try
+            {
+                if (auto st = weakState.lock())
+                {
+                    st->dialog = nullptr;
+                }
+            }
+            catch (...) {}
+        });
     }
 }

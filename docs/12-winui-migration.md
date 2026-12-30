@@ -200,28 +200,28 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 ## 4. 实测体积与依赖
 
-### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，含 2026-12-30 国服/国际服互切修复后实测体积）
+### 4.1 `build/app/` 干净发布目录（Release；2026-12-30 起统一到此路径，含 2026-12-30 UI 生命周期崩溃修复后实测体积）
 
 | 文件 | 字节数 |
 |---|---:|
-| `BNet-Patcher.exe` | 1,386,496 |
+| `BNet-Patcher.exe` | 1,416,704 |
 | `agent-hook-x86.dll` | 148,480 |
 | `Microsoft.WindowsAppRuntime.Bootstrap.dll` | 399,928 |
 | `App.xbf` | 692 |
 | `MainWindow.xbf` | 10,582 |
 | `BNet-Patcher.pri` | 12,152 |
 | `signatures/agent-9922.json` | 2,783 |
-| **合计（7 个文件，2 个目录）** | **1,961,357（约 1.870 MiB / 1,915.39 KiB）** |
+| **合计（7 个文件，2 个目录）** | **1,991,565（约 1.899 MiB / 1,944.89 KiB）** |
 
-其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest`、内嵌品牌图标 `app.ico`、账号切换（含跨服环境同步）与 BattleTag 只读读取模块后实测）：
+其中（官方 MSBuild C++ XAML targets 构建、含官方中文产品名、`app.manifest`、内嵌品牌图标 `app.ico`、账号切换（含跨服环境同步）与 UI 生命周期加固后实测）：
 
-- 核心 EXE + x86 插件 = `1,534,976` 字节（约 1.464 MiB）。
+- 核心 EXE + x86 插件 = `1,565,184` 字节（约 1.493 MiB）。
 - PRI + XBF 合计 `23,426` 字节（约 22.88 KiB），XBF/PRI 与图标均在原有 7 文件布局内交付，发布目录文件清单未增加。
 - `Bootstrap.dll` 是 399,928 字节的本地引导 DLL（不是完整 WinUI 框架）；框架本体由共享 `Microsoft.WindowsAppRuntime.1.8` 提供，**不计入也不复制进**应用目录；BattleTag 读取使用 Windows 10+ 系统自带 `winsqlite3.dll` 运行时动态加载，不捆绑 SQLite 库或 DLL。
-- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.88%**。
+- 相比提交 `2ece858` 的 Frida + Win32 版本（104,155,648 字节，约 99.33 MiB），当前应用目录约为其 **1.91%**。
 - 运行后程序会在同目录生成 `settings.json`（默认约 170 字节）以及 `logs/`、`state/`、`backups/`（用户运行数据，不属于静态发布文件）；账号切换另使用 `state/accounts/` 存放凭据快照与索引（同样属于运行时生成数据）。**注意：`build/app/` 是由构建系统拥有的暂存目录，`StageWinUiApp.cmake` 每次暂存都会整体重建它（且运行中的 `build/app/BNet-Patcher.exe` 会导致重建复制失败）**；需要长期运行或保存账号快照时请把 `build/app/` 复制到其他目录使用，构建前先退出运行中的实例。仓库内测试脚本一律复制 `build/app/` 到 `build/test-output/` 下运行（含 `test-cli.ps1`，因 `--scan` 也会在 EXE 目录生成默认 `settings.json`），不直接执行 `build/app/` 内的 EXE。
 
-研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.870 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；默认归属修正后、跨服环境同步前为 1,945,753 字节 / 约 1.856 MiB，仅作历史记录。）
+研究预算 `2–8 MiB` 为估算区间，最新实测约 `1.899 MiB` 低于 2 MiB 下限、处于估算目标内且未使用 UPX 或任何压缩。（历史基线：2026-12-23 首次迁移为 1,636,073 字节 / 约 1.560 MiB；2026-12-29 视觉现代化后、账号切换前为 1,662,612 字节 / 约 1.586 MiB；跨服环境同步后、UI 生命周期加固前为 1,961,357 字节 / 约 1.870 MiB，仅作历史记录。）
 
 ### 4.2 二进制依赖（`dumpbin` 实测）
 
@@ -246,7 +246,7 @@ MddBootstrapInitialize2(WINDOWSAPPSDK_RELEASE_MAJORMINOR, // 0x00010008 (1.8)
 
 1. **`HWND_MESSAGE` 消息专用窗口与 WinUI 消息泵不兼容 `PostMessage` 派发。** 最初沿用 `CreateWindowExW(..., HWND_MESSAGE, ...)` 时，`SendMessage`（跨线程同步直达窗口过程）可以工作，但 `PostMessage` 投递的托盘回调（`WM_TRAY_CALLBACK`）和菜单命令（`WM_COMMAND`）未被 WinUI 的消息循环分发到窗口过程——这会直接导致真实 Explorer 托盘单击和右键菜单失效。
    改为**隐藏的普通顶层工具窗口**（父窗口 `nullptr`、扩展样式 `WS_EX_TOOLWINDOW`、不带 `WS_VISIBLE`、类名仍为 `BNet-Patcher.MessageWindow`、标题仍为 `BNet-Patcher`）后，`PostMessage` 的托盘单击、菜单打开、菜单退出全部被 WinUI 消息泵正确分发，`FindWindow` 和 `EnumWindows` 也都能找到它。
-2. **窗口隐藏/显示使用 HWND 子类化（`SetWindowSubclass`）与 `AppWindow` 配合。** 子类过程在 `!allowClose_` 时拦截 `WM_CLOSE` 调用 `ShowWindow(SW_HIDE)` 并返回 0；真正退出时 `UiSession::requestExit()` 先停止 Controller（等待钩子 detach）并关闭托盘，再置 `allowClose_ = true`、调用 `Window.Close()`、`Application::Current().Exit()` 和 `PostQuitMessage(0)`。正常启动隐藏使用 `AppWindow.Hide()` 和 `ShowWindow(SW_HIDE)`，显示使用 `AppWindow.Show()` + `SW_SHOW`/`SW_RESTORE` + `SetForegroundWindow`。
+2. **窗口隐藏/显示使用 HWND 子类化（`SetWindowSubclass`）与 `AppWindow` 配合（2026-12-30 生命周期加固后更新）。** 子类过程在 `!allowClose_` 时拦截 `WM_CLOSE`，先关闭打开的保存弹窗（`ContentDialog.Hide()`）并收起 `AccountComboBox` 下拉，再调用 `AppWindow.Hide()` 与 `ShowWindow(SW_HIDE)` 并返回 0（保持 XAML `AppWindow` 与 Win32 可见性状态一致）；真正退出时 `UiSession::requestExit()` 若检测到 `modalLoopDepth_ > 0`（有 Win32 `MessageBox` 模态泵在跑）则置 `pendingExit_` 延迟到模态循环退出后的 `tick()` 执行；正式退出先停止 Controller（等待钩子 detach）并关闭托盘，再在 `exitWindow` 回调中置 `exitingUi_ = true`、停掉 `DispatcherTimer`、隐藏弹窗并调用 `Window.Close()` 与 `Application::Current().Exit()`，**不再调用 `PostQuitMessage(0)`，也不在析构中 `Cancel()` 弹窗异步句柄**（原实现在模态对话框或弹窗仍开着时从托盘菜单退出，叠加 `PostQuitMessage` 和析构期取消弹窗，曾在实机引发 `WinUIEdit.dll`/`textinputframework.dll` 空指针 `0xc0000005` 崩溃，详见 `13-account-switching.md` 第 7 节）。正常启动隐藏使用 `AppWindow.Hide()` 和 `ShowWindow(SW_HIDE)`，显示使用 `AppWindow.Show()` + `SW_SHOW`/`SW_RESTORE` + `SetForegroundWindow`，再执行 `renderSnapshotSafe`（先显示窗口再原地刷新内容）。
 
 ## 6. 本轮验证证据
 

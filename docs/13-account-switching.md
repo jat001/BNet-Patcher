@@ -136,7 +136,8 @@
 
 ## 5. 日志与隐私
 
-- 只记三类事件：`account_capture_finished`、`account_switch_started`、`account_switch_finished`；字段仅 `profile_id`（哈希前 16 hex，可空时省略）、`result_code`、`ok`。
+- 账号业务事件只记三类：`account_capture_finished`、`account_switch_started`、`account_switch_finished`；字段仅 `profile_id`（哈希前 16 hex，可空时省略）、`result_code`、`ok`。
+- UI 兜底异常防护另记第四类诊断事件 `ui_exception_caught`（2026-12-30 生命周期加固新增）：仅含 `handler`（固定英文处理器名如 `timer_tick`/`capture_primary` 等）与 `hresult`（十六进制错误码字符串，捕获到未知异常时记 `0xFFFFFFFE` 即 `-2` 无符号值），不含异常消息原文或任何账号数据；正常情况下应为 0 条（双宿主稳定性测试已断言为 0 条）。
 - 不记录完整邮箱、备注原文、昵称标签（虽然昵称非凭据也不进日志）、界面提示文本、`Battle.net.config` 内容、令牌 base64/字节或 Cookie 内容；`Logger::sanitize` 原有的 `token`/`cookie`/`authorization` 键名与路径脱敏保持启用。
 - 明文 `accounts.json` 不含完整邮箱；完整邮箱只在 DPAPI 加密的 `<profileId>.dat` 与本地内存/界面中出现。测试脚本亦遵循同一约束：UIA 断言在测试子进程内存中比对完整邮箱，不打印、不写入结果文件。
 
@@ -167,7 +168,7 @@
    - 过程中通过 UIA 与用户实测共发现并修复了四个真实问题：一是 Controller 循环只刷 `.accounts` 向量漏刷 `primaryLogin` 等新字段导致首启显示“未检测到”；二是弹窗局部控件重复 `Append` 抛 `0x800F1000 Element is already the child of another element`；三是 `ShowAsync` 前给可编辑 `ComboBox.Text` 赋值被模板加载清空导致预填框空白；四是“保存当前账号”弹窗默认邮箱误取切换下拉框选中项而非当前登录 `primaryLogin`。均已修复并复测通过。
    - 测试后无残留测试进程，用户真实 `Battle.net.config` 未被修改；干净便携产物 `build/app/BNet-Patcher.exe` 已更新为最新构建（2026-12-30 起统一只输出到 `build/app/`，不再复制到 `build/` 根目录，也不再使用 `build/native/`）。若用户直接在 `build/app/` 运行并保存过账号快照，重新执行完整构建（`StageWinUiApp.cmake` 会整体重建 `build/app/`）前应先备份 `build/app/` 下的 `state/`、`backups/`、`logs/`、`settings.json` 并在构建后恢复。
    - **2026-12-30 跨服互切回归后的双宿主 UIA 冒烟（最新构建）**：在 `build/test-output` 隔离副本中运行，标准 `smoke-tray.ps1`（DPI 换算版）与账号卡片 UIA 检查在 `pwsh` 7 与 `powershell.exe` 5.1 下均通过：6 固定按钮、响应式列宽、单实例、干净退出；在含用户 2 个已保存快照且当前注册表缺失 `SavedAccountNames[0]` 槽位的真实状态下，主卡片只显示邮箱（无错配括号昵称，`cardTagConsistent=True`），打开保存弹窗默认邮箱与卡片 `primaryLogin` 一致（`emailInCard=True`），昵称预填为该账号自己快照里的 `Jat#5740`，点“取消”后 `state/accounts` 所有文件 SHA-256 与测试前完全一致，全程未打印邮箱明文。
-4. **体积**：最新干净发布目录 7 文件集合实测 **1,961,357 字节（约 1.870 MiB，7 个文件，`BNet-Patcher.exe` 1,386,496 字节）**，满足预算目标（低于 2–8 MiB 下限值）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
+4. **体积**：最新干净发布目录 7 文件集合实测 **1,991,565 字节（约 1.899 MiB，7 个文件，`BNet-Patcher.exe` 1,416,704 字节）**，低于 2 MiB（`1,991,565 < 2,097,152`）；`BNet-Patcher.exe` 不导入 `winsqlite3.dll`（运行时动态加载系统 DLL），仍为 `/MT` 静态运行库。
 
 ### 环境观察与未验收项（明确边界）
 
@@ -179,3 +180,63 @@
     - 代码现会在切换时同步写入 `Services.LastLoginAddress`/`LastLoginRegion`/`LastLoginTassadar` 与 `SavedAccountNames`/`AutoLogin`/`UnifiedAuth` 槽位并清理公共会话 Cookie，不再拿国服令牌去 KR 门户或反之；`AllowedRegions`/`AllowedLocales`/`Language` 保持原值。
     - 针对本机当前已被上次失败切换影响的状态：注册表 `BE973AAD`（`jat001@…`）槽位已被战网删除，但快照 `bcc5080426fc7c58.dat` 里保存的 `BE973AAD` 密文仍在。用户可直接在应用里选 `jat001@qq.com` 切回国服测试：程序会把 `Services` 切到国服环境并恢复该快照令牌；如果该令牌因 2026-12-29 收录至今被服务器端过期/吊销而再次提示失效，请在战网用国服登录环境正常手动登录 `jat001@qq.com` 一次并点击一次“保存当前账号”更新快照，后续国服 ↔ 国际服往返切换即可使用新令牌。
     - 若服务器端令牌过期、改密/改 MFA 或在别处登出导致令牌吊销，战网仍会按自身逻辑回到登录窗口并要求验证（登录失败会删除对应槽位），程序不做循环重试。跨服切换时游戏内可启动的产品与区域仍由战网账号授权和本机游戏安装区域决定，本程序不修改 `.build.info` 或游戏区域标签。
+
+## 7. 两次实机闪退的取证、根因与修复（2026-12-30）
+
+### 7.1 取证材料（只读分析，不改用户战网或令牌）
+
+用户报告“闪退”时战网与 `Agent.exe`（PID 30372）仍在正常运行，闪退的是本程序 `BNet-Patcher.exe`。Windows 事件日志（Application Error ID 1000）与 WER 生成的 minidump 共捕获了当晚两次不同阶段的 UI 崩溃：
+
+1. **第一次：`2026-12-30 21:54:32`（PID 12220）**
+   - 事件参数：异常码 `0xc0000005`（访问冲突，参数 `p0=0` 读、`p1=0x1C8` 即读取近似空指针 `0x1C8`），故障模块 `Microsoft.UI.Xaml.dll`（偏移 `0x77765`），转储 `BNet-Patcher.exe.12220.dmp`。
+   - 自身日志证据：`13:54:31Z`（本地 `21:54:31`）刚记录 `controller_stopped`（用户在托盘菜单点了退出，Controller 已停），**约 1 秒后进程在 XAML 文本/焦点拆除中崩溃**（没有正常 `controller_stopped` 之后的完整退出收尾）。
+   - 崩溃线程栈（本地 PDB 行号 + PE 导出表解析）：
+     - 栈底为 `Application::Start`（`app_host.cpp:27`）→ `CoreMessagingXP` 消息泵 → `PeekMessageW`/`GetMessageW` → **`ntdll!NtdllDialogWndProc_W`（Win32 模态对话框消息泵仍在栈上）**；
+     - 从 Win32 回调进入 XAML → **`WinUIEdit.dll`（WinUI 富文本/TextBox 引擎）** → **`textinputframework.dll`（系统文本服务框架 TSF/IME 焦点）** → `Microsoft.UI.Xaml.dll` 空指针解引用（`0x1C8`）。
+2. **第二次：`2026-12-30 22:20:34`（PID 29252）**
+   - 事件参数：异常码 **`0xc000027b`**（`STATUS_STOWED_EXCEPTION`，WinRT/C++ 未处理异常以 stowed exception 形式抛到 UI 线程），故障模块 `Microsoft.UI.Xaml.dll`（偏移 `0x3A7515`），转储 `BNet-Patcher.exe.29252.dmp`（38 MB）。
+   - 栈顶反汇编/导出解析：UI 主线程消息泵 → `CoreMessagingXP` → `Microsoft.UI.Xaml.dll`（事件分发包装器 `0x7E67BC`）→ **`combase!RoReportFailedDelegate` / `combase!RoReportUnhandledError`** → **`combase!RoFailFastWithErrorContextInternal2` → `RaiseFailFastException`**；栈中间调用链穿过 `twinapi.appcore.dll` 的 `CoreApplication`（源文件 `onecoreuap\shell\coreapplication\application\lib\coreapplication*.cpp`）事件分发与订阅者遍历（`0xB7D2C` 遍历委托列表调用 `Invoke`）。
+   - 栈上活动异常帧内发现两次 **`HRESULT 0x80070490`**（`HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`，`0x490 = 1168` = `ERROR_NOT_FOUND`，“找不到元素 / Element not found”）——正是 `twinapi` 内 `E_BOUNDS`（`0x8000000B`）被映射为 `0x80070490` 的路径。
+   - 该异常发生时非退出流程（日志无 `controller_stopped`，`14:20:34Z` 仍有 `products_discovered`）。
+
+### 7.2 代码根因（四个相互叠加的生命周期缺陷）
+
+1. **模态 `MessageBox` 与 Win32 模态消息泵重入 / 在模态泵内拆毁主窗口（解释第一次崩溃）**：
+   - 所有确认框、提示框均直接调用 Win32 `MessageBoxW`（从 `Button.Click`、托盘 `WM_COMMAND` 或 `ContentDialog.PrimaryButtonClick` 内调用），其内部运行 Win32 模态消息循环（`NtdllDialogWndProc_W`），会分发线程上所有投递消息，包括 `DispatcherTimer`（500ms 间隔）的 `Tick` 和发给隐藏托盘窗口的 `WM_COMMAND`（如托盘退出 `ID_TRAY_EXIT`）。
+   - 在模态泵运行期间，原 `timer_.Tick` 仍照常执行 `renderSnapshot()` 清空重建控件；更严重的是，用户可在模态框还开着时从托盘菜单点“退出”，`UiSession::requestExit()` 在模态泵内部直接执行 `shutdown()` → `Window.Close()` → `Application.Exit()` → `PostQuitMessage(0)`（三重叠加的退出机制，`PostQuitMessage` 提前投递 `WM_QUIT` 打断 XAML 正常拆除），同时 `~MainWindow()` 里又对未完全关闭的弹窗调用 `IAsyncOperation.Cancel()`，导致已半销毁窗口下的 `WinUIEdit`/TSF 文本焦点对象继续收到回调而空指针崩溃。
+2. **弹窗闭包自引用环泄漏可编辑 `ComboBox` 与 `WinUIEdit`/TSF 文本存储，且捕获裸 `this`**（解释第一次崩溃中的 `WinUIEdit`/`textinputframework` 参与及生命周期隐患）：
+   - `accountPicker.SelectionChanged` 按值捕获 `accountPicker`、`tagPicker.SelectionChanged` 按值捕获 `tagPicker`（强引用捕获自身 → 控件引用自己的委托 → 永久引用环）；`applyLoginPrefill`/`Opened`/`PrimaryButtonClick` 还裸捕获 `this`（`MainWindow*`）。
+   - 每次打开并关闭保存弹窗都会泄漏一整套控件（包括可编辑 `ComboBox` 内部的 `TextBox`/`WinUIEdit` 文本存储及 TSF 注册），多次打开后进程内积累多份失效文本存储，在退出/焦点/IME 事件清理时容易触发 `WinUIEdit`/`textinputframework` 空指针崩溃；若弹窗在 `MainWindow` 销毁后还有回调触发则会使用悬空 `this`。
+3. **每次刷新无条件 `ProductRows().Children().Clear()` 全拆重建、`AccountComboBox.Items().Clear()` 重插**（解释第二次 `0x80070490` “找不到元素”）：
+   - `renderSnapshot()` 的 `signature` 包含 `statusText`、`lastRefresh`、`tokenPresentNow`、`isPrimary`、`selectedAccountId()` 等易变字段，而每次 `signature` 变化都会 `rows.Clear()` 拆毁所有产品行（含正在悬停/弹出 `ToolTip` 的行）再重建；`renderAccountCard` 在 `listSig` 变化（切账号后 `isPrimary` 立即改变）时 `AccountComboBox.Items().Clear()` 重插并改 `SelectedIndex`。
+   - 若 `AccountComboBox` 下拉弹出（`Popup` 开着）时执行 `Items().Clear()`，或鼠标正悬停在旧行/`ToolTip` 上时拆毁行容器，XAML `Popup`/项目容器/`CoreApplication` 焦点事件随后按缓存的元素/索引查找已不存在的对象，返回 `0x80070490`（`Element not found`）给 XAML 事件包装器（`0x7E67BC`），经 `RoReportFailedDelegate`/`RoReportUnhandledError` → `RoFailFastWithErrorContextInternal2` 触发进程崩溃。UIA 测试中用户也常保持下拉框展开（多张截图可见）。
+
+### 7.3 修复方案（全部在 UI 层，不改账号凭据/区域/保护策略）
+
+- **统一模态循环跟踪（`UiSession::showModalBox` + `modalLoopDepth_`）**：所有 `MessageBox` 一律经 `UiSession::showModalBox`（RAII 增减 `modalLoopDepth_`）弹出。`modalLoopDepth_ > 0` 期间：
+  - `UiSession::tick()` 与 `timer_.Tick` 跳过轮询和 `renderSnapshot`（模态泵内不做 XAML 重绘）；
+  - `UiSession::requestExit()` 只置 `pendingExit_ = true` 立即返回，不拆窗口、不停 Controller；等模态框关闭、消息循环恢复非模态后的下一次 `tick()` 再真正执行 `requestExit()`；
+  - 托盘/窗口的暂停、登录启动、托盘切账号、托盘保存、主窗口切账号/保存入口在 `modalLoopDepth_ > 0` 时直接忽略，禁止嵌套叠弹 `MessageBox`。
+- **保存弹窗不弹嵌套 `MessageBox`**：`PrimaryButtonClick` 内只做凭据保存（纯 Win32/DPAPI 同步逻辑），成功后清理渲染签名并原地安全刷新，失败时把提示文本写入 `pendingCaptureError_` 立即返回让 XAML 正常关闭弹窗；待定时器确认弹窗异步状态不再是 `Started` 且 `modalLoopDepth_ == 0` 后，再通过 `showModalBox` 弹出失败提示。
+- **消除自引用环与悬空指针**：
+  - 弹窗事件 lambda 全部用 `winrt::make_weak` 控件弱引用（或用事件 `sender` 取控件），不再强引用捕获 `accountPicker`/`tagPicker`/`aliasBox`/`tagHint` 自身；
+  - `MainWindow` 生命周期用 `std::shared_ptr<bool> uiAlive_` 令牌保护（析构最先置 `*uiAlive_ = false` 并 `exitingUi_ = true`，回调先检查令牌再访问 `session_`/`MainWindow`）；
+  - 新增 `shared_ptr<CaptureDialogState>` 持有 `dialog` 与 `op`，`dialog.Closed` 只捕获 `weak_ptr<CaptureDialogState>` 清理内部句柄，不形成任何引用环。
+- **非破坏性原地刷新**：
+  - 产品行只在产品结构（UID 列表/数量）或深浅主题变化时重建 `Border` 容器；日常状态/文本变化只更新已有行的 `TextBlock.Text`、`Foreground`、`Background`、`ToolTip` 等属性，保留行对象与指针/ToolTip 目标；
+  - `AccountComboBox` 在 `IsDropDownOpen()` 时完全不改 `Items`/`SelectedIndex`（留到下一拍再同步）；下拉关闭时若条目数未变则原地更新已有 `ComboBoxItem` 的 `Content`/`Tag`/`Name` 不调用 `Clear()`，只有数量变化才增删，且仅在 `SelectedIndex` 真正不同的时候赋值。
+- **干净弹窗隐藏与退出顺序**：
+  - `WindowSubclassProc` 的 `WM_CLOSE`（隐藏到托盘）先 `closeCaptureDialogSafely()`（对当前弹窗调 `ContentDialog.Hide()`，不调用 `Cancel()`）并收起 `AccountComboBox` 下拉，再 `AppWindow.Hide()` + `ShowWindow(SW_HIDE)`，保持 XAML `AppWindow` 与 Win32 可见性一致；`showWindowNow()` 改为先显示窗口再刷新内容。
+  - 正常退出 `exitWindow` 回调幂等（`exitingUi_` 守卫）：停定时器并置空 → `closeCaptureDialogSafely()` → `Window.Close()` → `Application.Exit()`，**移除 `PostQuitMessage(0)`**；`UiSession` 由 `~MainWindow` 释放（不在 `UiSession` 自身方法栈帧里 `session_.reset()`），析构中不再 `Cancel()` 弹窗异步操作，并对 `timer_.Stop()` 包 `try/catch`。
+- **UI 事件兜底异常捕获与脱敏日志**：定时器、按钮点击、`Activated`、主题变化、`renderSnapshot`、弹窗内部回调均包 `try/catch`（`winrt::hresult_error` 与未知异常），捕获后写日志事件 `ui_exception_caught`（只含 `handler` 与 `hresult` 十六进制码）而不让异常逃出 WinRT 委托 `Invoke` 边界。
+
+### 7.4 验证证据（本机双宿主）
+
+在 `build/test-output` 隔离副本中（`protection_enabled=false` 不接管真实 Agent、不重启真实战网、不写真实凭据，快照从用户目录只读复制到隔离目录）：
+
+1. 全量构建与 CTest：5/5 通过（含既有账号核心与跨服全部单测）。
+2. **标准 `smoke-tray.ps1`（本机 175% DPI 坐标换算副本）**：在 `pwsh` 7 与 `powershell.exe` 5.1 下均完整通过，证明移除 `PostQuitMessage(0)` 后托盘菜单退出（`ID_TRAY_EXIT`）依然干净退出且退出码为 `0`、无残留进程、6 按钮/6 表头/6 产品行/UIA 断言全部保持通过。
+3. **专项生命周期稳定性 UIA 测试（双宿主 `pwsh` 7 与 `powershell.exe` 5.1 均通过）**：
+   - **场景 A（复刻第一次崩溃的“模态对话框还开着时托盘退出”条件）**：打开保存弹窗并填入本机不存在令牌槽位的测试邮箱保存 → 捕获返回失败 → 断言错误 `MessageBox` 是在弹窗已经关闭后才弹出的（无嵌套模态泵）→ **在该 Win32 模态 `MessageBox` 仍打开时向托盘窗口发送 `WM_COMMAND ID_TRAY_EXIT`（1007）** → 断言 **1.2 秒后进程仍在运行（安全延迟退出，未在模态泵内拆毁窗口）** → 用 `PostMessage` 发送 `IDOK` 关闭提示框 → 断言进程在限定时间内干净退出且 **退出码为 `0`**、日志含 `controller_stopped`、`ui_exception_caught` 计数为 **0**、失败收录未创建 `state/accounts`。
+   - **场景 B（弹窗开着隐藏主窗口、展开下拉时改选中项、再恢复）**：`AccountComboBox` 下拉展开时做选择并触发界面刷新无异常；打开保存弹窗后向主窗口发 `WM_CLOSE` → 主窗口隐藏、进程保持运行 → 通过托盘 `WM_SHOW_STATUS_MESSAGE` 重新打开窗口并再次打开保存弹窗 → 邮箱完整无 `***`、BattleTag 正常预填 → 点“取消”后 `state/accounts` 所有文件 SHA-256 与测试前完全一致 → 托盘菜单退出退出码 `0`、日志 `ui_exception_caught` 为 **0**。
+4. **边界**：上述验证证明了弹窗/模态循环/隐藏恢复/退出链路不再发生这两类崩溃；真实战网账号（含跨服）切换功能本身的行为仍按第 6 节由用户实机确认。

@@ -64,15 +64,36 @@ void UiSession::shutdown() {
     }
 }
 
+int UiSession::showModalBox(HWND owner, const wchar_t* text, const wchar_t* title, UINT flags) {
+    struct ModalGuard {
+        int& depth;
+        explicit ModalGuard(int& d) : depth(d) { ++depth; }
+        ~ModalGuard() { --depth; }
+    } guard(modalLoopDepth_);
+    return MessageBoxW(owner, text, title, flags);
+}
+
 void UiSession::requestExit() {
     if (exiting_) return;
+    // Never tear down the XAML window underneath an active modal dialog message pump
+    // (observed WinUIEdit/textinputframework AV during nested NtdllDialogWndProc pump after exit).
+    if (modalLoopDepth_ > 0) {
+        pendingExit_ = true;
+        return;
+    }
+    pendingExit_ = false;
     exiting_ = true;
     shutdown();
     if (callbacks_.exitWindow) callbacks_.exitWindow();
 }
 
 void UiSession::tick() {
-    if (exiting_ || !tray_) return;
+    if (exiting_ || modalLoopDepth_ > 0) return;
+    if (pendingExit_) {
+        requestExit();
+        return;
+    }
+    if (!tray_) return;
     tray_->pollStatus();
 }
 
@@ -99,28 +120,28 @@ void UiSession::requestRescan() {
 }
 
 void UiSession::togglePause() {
-    if (!controller_ || exiting_) return;
+    if (!controller_ || exiting_ || modalLoopDepth_ > 0) return;
     const bool pause = !controller_->paused();
-    if (pause && MessageBoxW(messageOwner(),
+    if (pause && showModalBox(messageOwner(),
         L"暂停保护后，后续战网更新可能重新应用官方语言限制。\n是否继续？", L"BNet-Patcher",
         MB_YESNO | MB_ICONWARNING) != IDYES) {
         return;
     }
     settings_.protectionEnabled = !pause;
     if (!saveSettings(directory_, settings_)) {
-        MessageBoxW(messageOwner(), L"设置文件无法写入，保护状态未更改。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
+        showModalBox(messageOwner(), L"设置文件无法写入，保护状态未更改。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
         return;
     }
     controller_->setPaused(pause);
 }
 
 void UiSession::toggleStartup() {
-    if (exiting_) return;
+    if (exiting_ || modalLoopDepth_ > 0) return;
     const bool enabled = !settings_.launchAtLogin;
     std::string error;
     if (!applyLaunchAtLogin(enabled, executablePath_, error)) {
         startupError_ = error;
-        MessageBoxW(messageOwner(), L"无法更新登录 Windows 后启动设置。程序不会请求管理员权限。",
+        showModalBox(messageOwner(), L"无法更新登录 Windows 后启动设置。程序不会请求管理员权限。",
             L"BNet-Patcher", MB_OK | MB_ICONERROR);
         return;
     }
@@ -129,7 +150,7 @@ void UiSession::toggleStartup() {
     if (!saveSettings(directory_, settings_)) {
         applyLaunchAtLogin(!enabled, executablePath_, error);
         settings_.launchAtLogin = !enabled;
-        MessageBoxW(messageOwner(), L"设置文件无法写入，开机启动设置已回滚。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
+        showModalBox(messageOwner(), L"设置文件无法写入，开机启动设置已回滚。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
     }
 }
 
@@ -171,7 +192,7 @@ std::vector<TrayAccountItem> UiSession::accountMenuItems() {
 }
 
 void UiSession::switchAccountFromTray(const std::string& accountId) {
-    if (!controller_ || exiting_) return;
+    if (!controller_ || exiting_ || modalLoopDepth_ > 0) return;
     std::string label;
     bool canSwitch = false;
     for (const auto& account : controller_->snapshot().accounts.accounts) {
@@ -181,13 +202,13 @@ void UiSession::switchAccountFromTray(const std::string& accountId) {
         break;
     }
     if (!canSwitch) {
-        MessageBoxW(messageOwner(), L"该账号尚未保存凭据快照，请先在战网登录该账号并点击“保存当前账号”。",
+        showModalBox(messageOwner(), L"该账号尚未保存凭据快照，请先在战网登录该账号并点击“保存当前账号”。",
             L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
         return;
     }
     const std::wstring prompt = L"确定切换到战网账号：" + widen(label) + L" ？\n\n"
         L"将关闭并重启战网客户端（不读取密码；有游戏运行时会自动拒绝切换）。是否继续？";
-    if (MessageBoxW(messageOwner(), prompt.c_str(), L"BNet-Patcher - 切换战网账号",
+    if (showModalBox(messageOwner(), prompt.c_str(), L"BNet-Patcher - 切换战网账号",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;
     }
@@ -195,11 +216,11 @@ void UiSession::switchAccountFromTray(const std::string& accountId) {
 }
 
 void UiSession::capturePrimaryFromTray() {
-    if (!controller_ || exiting_) return;
+    if (!controller_ || exiting_ || modalLoopDepth_ > 0) return;
     const auto accountsState = controller_->snapshot().accounts;
     const std::string primaryLogin = accountsState.primaryLogin;
     if (primaryLogin.empty()) {
-        MessageBoxW(messageOwner(), L"未找到战网当前默认账号。请先在战网登录账号并勾选记住账号，然后重试。",
+        showModalBox(messageOwner(), L"未找到战网当前默认账号。请先在战网登录账号并勾选记住账号，然后重试。",
             L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -208,12 +229,12 @@ void UiSession::capturePrimaryFromTray() {
         prompt += L"\n推断 BattleTag：" + widen(accountsState.primaryBattleTag) + L"（请以战网实际昵称核对）";
     }
     prompt += L"\n\n请确认当前战网已登录该账号并勾选了“保持登录”。程序不读取密码，也不会关闭战网。是否继续？";
-    if (MessageBoxW(messageOwner(), prompt.c_str(), L"BNet-Patcher - 保存当前登录账号",
+    if (showModalBox(messageOwner(), prompt.c_str(), L"BNet-Patcher - 保存当前登录账号",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;
     }
     const auto result = controller_->capturePrimaryAccount();
-    MessageBoxW(messageOwner(), widen(result.message).c_str(), L"BNet-Patcher - 保存当前登录账号",
+    showModalBox(messageOwner(), widen(result.message).c_str(), L"BNet-Patcher - 保存当前登录账号",
         result.ok ? (MB_OK | MB_ICONINFORMATION) : (MB_OK | MB_ICONWARNING));
 }
 
@@ -221,8 +242,8 @@ void UiSession::openPath(const std::filesystem::path& path) {
     const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(
         messageOwner(), L"open", path.wstring().c_str(), nullptr,
         directory_.wstring().c_str(), SW_SHOWNORMAL));
-    if (result <= 32) {
-        MessageBoxW(messageOwner(), L"无法打开请求的文件或目录。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
+    if (result <= 32 && modalLoopDepth_ == 0) {
+        showModalBox(messageOwner(), L"无法打开请求的文件或目录。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
     }
 }
 
