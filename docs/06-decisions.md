@@ -99,7 +99,7 @@ enUS, esMX, ptBR, deDE, esES, frFR, ruRU, koKR, zhTW, zhCN
 
 ## K. 原型处理
 
-保留 `prototype/` 作为研究和回归参考，不随正式版分发；原型中的启动脚本、Python 依赖和固定路径不视为最终功能。
+早期 Python/Frida 研究原型（原未纳入 Git 跟踪的 `prototype/` 目录）在确认全部有效实现、二进制布局、掩码语义和踩坑经验已迁移至正式 C++ 引擎、`signatures/agent-9922.json` 以及 `04`/`07`/`08` 文档后，已于 2026-12-31 经用户确认从本地工作区彻底移除，不再保留。正式实现不得恢复或依赖原型启动脚本、Frida/vendored Python 环境或固定本机路径；原型时期的历史验证结论仅作为研究证据保留在 `README.md` 与 `04-pitfalls.md` 中，不作为正式原生程序的端到端验收结论。
 
 ## L. 战网账号切换（2026-12-29 用户确认）
 

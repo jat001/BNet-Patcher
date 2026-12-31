@@ -13,7 +13,6 @@ BNet-Patcher 的目标是让 WoW 中国客户端通过 Battle.net 原生界面�
 - 真实 Agent 早期对象层、多 CN 产品、晚附加加载卸载和控制器崩溃恢复已验证；真实自然有效输出和正式发布门槛仍未完成。
 - 当前唯一 CMake Ninja 主构建目录固定为 `build/`，干净便携运行/发布目录固定为 `build/app/`（不再使用 `build/native/`）；内存引擎实现与测试见 `docs/11-native-engine-migration.md`，WinUI 3 实现、体积与测试见 `docs/12-winui-migration.md`。
 - WinUI 3/C++ WinRT 共享 Windows App SDK 1.8 Runtime 迁移已完成：干净发布目录 `build/app/`（首次迁移基线约 1.56 MiB，最新体积实测见 `docs/12-winui-migration.md`），缺少 Runtime 时明确报错并失败关闭；提交 `2ece858` 的旧 Frida 构建仅作历史记录，不再生成。
-- `prototype/` 仅用于研究和回归，不是正式交付物，不随正式版分发。
 - 内存策略与 WinUI 界面均已落地；后续改动不要恢复 Frida/JavaScript，也不要在未验证内存行为的情况下顺手重写内存策略。
 
 开始修改 Agent 钩子或产品策略前，必须阅读：
@@ -239,7 +238,7 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 ## 10. 仓库维护
 
 - 保留现有 `.git`、`LICENSE` 和用户已有文件；不熟悉的变更先调查，不直接覆盖或删除。
-- 原型只作研究参考；正式修复不得依赖原型启动脚本、 vendored Python 环境或固定本机路径。
+- 早期 Python/Frida 研究原型（原 `prototype/`）已于 2026-12-31 移除；不得恢复其启动脚本、Frida/vendored Python 环境、JavaScript 钩子或固定本机路径。
 - 修改产品策略、版本适配、生命周期或验收结论时，同步更新对应设计文档，避免新旧结论并存。
 - 不把研究上的“隔离测试通过”写成“端到端验收通过”，也不在真实高版本补丁测试完成前移除发布限制。
 - **PowerShell 脚本双宿主兼容、pwsh 默认**：所有 `scripts/*.ps1` 默认面向 `pwsh`（PowerShell 7+）运行（文档示例与派生子 PowerShell 进程均优先 `pwsh`），同时必须能在 Windows PowerShell 5.1（`powershell.exe`）下完整运行。禁止在脚本中使用 PS 7 专属语法（三元 `?:`、`??` 等）或 PS 5.1 不支持的参数/枚举（如 `Set-Content -Encoding utf8NoBOM`）；写无 BOM UTF-8 统一用 `[System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))` 保证两宿主字节一致。

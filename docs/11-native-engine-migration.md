@@ -21,7 +21,7 @@ x86 agent-hook-x86.dll
   └─ 全线程事务、活动调用计数和安全卸载
 ```
 
-最终运行时代码不再包含 Frida、JavaScript、Node、C# 或 Python。原 `src/agent_hook.js` 和脚本生成模块已删除。`prototype/` 中忽略的 Python/JS 研究材料仍只用于历史研究，不属于正式运行时。
+最终运行时代码不再包含 Frida、JavaScript、Node、C# 或 Python。原 `src/agent_hook.js` 和脚本生成模块已删除。早期未纳入 Git 跟踪的本地 Python/JS 研究原型（原 `prototype/`）在确认实现与踩坑经验已全部沉淀至正式 C++ 引擎和文档后，已于 2026-12-31 从本地工作区移除。
 
 ## 2. 实际体积与依赖
 

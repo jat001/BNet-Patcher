@@ -2,7 +2,7 @@
 
 BNet-Patcher 是一款面向《魔兽世界》中国客户端的 Windows 托盘工具，目标是恢复战网中的完整语言列表。语言包的安装、移除，以及文本和语音语言的选择，仍全部通过战网原生界面完成。
 
-> **当前仍在开发中。** 开发版已具备全 C++ 原生内存保护、WinUI 3 状态窗口（共享 Windows App SDK 1.8 Runtime）、只读扫描和原生托盘，不再包含 Frida 或 JavaScript。尚未发布通过验收的正式 Windows 托盘程序。仓库中的 `prototype/` 是研究原型，不是面向最终用户的安装包。
+> **当前仍在开发中。** 开发版已具备全 C++ 原生内存保护、WinUI 3 状态窗口（共享 Windows App SDK 1.8 Runtime）、只读扫描和原生托盘，不再包含 Frida 或 JavaScript。尚未发布通过验收的正式 Windows 托盘程序。
 
 ## 运行依赖与目录（正式版）
 
