@@ -13,6 +13,8 @@ struct Settings {
     std::uint32_t scanIntervalMs = 2000;
     std::uint32_t logMaximumBytes = 1024 * 1024;
     std::uint32_t logRetainedFiles = 3;
+    // UI text language preference: "auto" (follow Windows UI language), "zh-CN" or "en-US".
+    std::string uiLanguage = "auto";
     std::filesystem::path productDatabase;
     std::filesystem::path configurationCache;
 };

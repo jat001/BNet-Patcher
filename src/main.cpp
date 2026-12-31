@@ -1,5 +1,6 @@
 #include "adapter.hpp"
 #include "bootstrap.hpp"
+#include "i18n.hpp"
 #include "logger.hpp"
 #include "settings.hpp"
 #include "tray.hpp"
@@ -25,12 +26,13 @@ std::filesystem::path executablePath() {
     return path;
 }
 
-int reportError(std::string_view message) {
-    const auto text = widen(message);
+int reportError(StrId id, const std::string& detail = {}) {
+    const std::wstring text = detail.empty() ? tr(id) : trFormat(id, {widen(detail)});
     MessageBoxW(nullptr, text.c_str(), L"BNet-Patcher", MB_OK | MB_ICONERROR);
     return 1;
 }
 
+// CLI diagnostic stdout/stderr stays English-only (not localized), like build scripts and logs.
 void commandOutput(std::string_view message, bool error = false) {
     const HANDLE handle = GetStdHandle(error ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
     if (!handle || handle == INVALID_HANDLE_VALUE) return;
@@ -50,28 +52,28 @@ void prepareCommandConsole() {
 
 int scanCommand(const std::vector<std::wstring>& arguments, const std::filesystem::path& directory) {
     auto loaded = loadSettings(directory);
-    if (!loaded.error.empty()) return commandError("扫描设置加载失败：" + loaded.error);
+    if (!loaded.error.empty()) return commandError("Failed to load settings: " + loaded.error);
     auto settings = loaded.settings;
     std::filesystem::path output;
     for (std::size_t i = 2; i < arguments.size(); ++i) {
-        if (i + 1 >= arguments.size()) return commandError("扫描参数缺少路径。");
+        if (i + 1 >= arguments.size()) return commandError("Missing path value for scan argument.");
         if (arguments[i] == L"--product-db") settings.productDatabase = arguments[++i];
         else if (arguments[i] == L"--cache") settings.configurationCache = arguments[++i];
         else if (arguments[i] == L"--output") output = arguments[++i];
-        else return commandError("未知的扫描参数。");
+        else return commandError("Unknown scan argument.");
     }
     const auto result = readOnlyScan(settings).dump(2) + "\n";
-    if (!output.empty() && !writeTextAtomic(output, result)) return commandError("无法写入扫描输出文件。");
+    if (!output.empty() && !writeTextAtomic(output, result)) return commandError("Failed to write scan output file.");
     if (output.empty()) commandOutput(result);
     return 0;
 }
 
 int verifyCommand(const std::vector<std::wstring>& arguments, const std::filesystem::path& directory) {
-    if (arguments.size() < 3) return commandError("请提供要只读校验的 Agent.exe 路径。");
+    if (arguments.size() < 3) return commandError("Path to the Agent.exe to verify read-only is required.");
     const auto signatureDirectory = arguments.size() >= 4
         ? std::filesystem::path(arguments[3]) : directory / L"signatures";
     const auto result = verifyAgentAdapter(arguments[2], signatureDirectory);
-    if (!result.adapter) return commandError("Agent 校验失败：" + result.error);
+    if (!result.adapter) return commandError("Agent verification failed: " + result.error);
     commandOutput("Agent " + result.adapter->version + " adapter verification passed.\n");
     return 0;
 }
@@ -92,11 +94,11 @@ void notifyExistingInstance() {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int argumentCount = 0;
     const auto rawArguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
-    if (!rawArguments) return bnp::reportError("无法解析命令行参数。");
+    if (!rawArguments) return bnp::reportError(bnp::StrId::MsgCommandLineParse);
     std::vector<std::wstring> arguments(rawArguments, rawArguments + argumentCount);
     LocalFree(rawArguments);
     const auto executable = bnp::executablePath();
-    if (executable.empty()) return bnp::reportError("无法确定程序所在目录。");
+    if (executable.empty()) return bnp::reportError(bnp::StrId::MsgExeDirUnknown);
     const auto directory = executable.parent_path();
 
     // Read-only CLI diagnostics run before single-instance, WinUI and Runtime bootstrap.
@@ -110,7 +112,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
 
     const HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\BNet-Patcher.SingleInstance");
-    if (!mutex) return bnp::reportError("无法创建单实例互斥体。");
+    if (!mutex) return bnp::reportError(bnp::StrId::MsgMutexCreateFailed);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         bnp::notifyExistingInstance();
         CloseHandle(mutex);
@@ -121,14 +123,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (!bnp::ensurePortableDirectories(directory, error)) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);
-        return bnp::reportError("程序目录不可写（" + error + "），请将程序移到可写目录。");
+        return bnp::reportError(bnp::StrId::MsgDirNotWritable, error);
     }
     auto loaded = bnp::loadSettings(directory);
     if (!loaded.error.empty()) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);
-        return bnp::reportError("设置加载失败：" + loaded.error);
+        return bnp::reportError(bnp::StrId::MsgSettingsLoadFailed, loaded.error);
     }
+    bnp::setActiveUiLanguage(bnp::resolveUiLanguage(loaded.settings.uiLanguage));
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 

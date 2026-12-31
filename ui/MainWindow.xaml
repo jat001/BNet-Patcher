@@ -19,6 +19,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <Border x:Name="HeroMedallion" Width="54" Height="54" CornerRadius="16"
@@ -45,12 +46,17 @@
                 </Border>
 
                 <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                    <TextBlock x:Name="OverallSummaryText" Text="正在初始化" FontSize="24" FontWeight="SemiBold"
+                    <TextBlock x:Name="OverallSummaryText" Text="" FontSize="24" FontWeight="SemiBold"
                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                         AutomationProperties.AutomationId="OverallSummaryText" />
-                    <TextBlock x:Name="OverallSubtitleText" Text="正在读取运行状态。" FontSize="13"
+                    <TextBlock x:Name="OverallSubtitleText" Text="" FontSize="13"
                         TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
+
+                <ComboBox x:Name="UiLanguageComboBox" Grid.Column="2" MinWidth="136"
+                    VerticalAlignment="Center" HorizontalAlignment="Right"
+                    AutomationProperties.AutomationId="UiLanguageComboBox"
+                    AutomationProperties.Name="Interface language" />
             </Grid>
 
             <Border x:Name="ErrorBanner" Visibility="Collapsed" Margin="0,12,0,0" Padding="12,9"
@@ -83,13 +89,13 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Spacing="5">
-                    <TextBlock Text="代理状态" FontSize="12"
+                    <TextBlock x:Name="AgentStatusHeader" Text="" FontSize="12"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Ellipse x:Name="AgentStatusDot" Width="8" Height="8" VerticalAlignment="Center" />
                         <TextBlock x:Name="AgentStatusText" FontSize="13" FontWeight="Medium"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                            Text="Agent：正在读取" AutomationProperties.AutomationId="AgentStatusText" />
+                            Text="" AutomationProperties.AutomationId="AgentStatusText" />
                     </StackPanel>
                 </StackPanel>
 
@@ -97,7 +103,7 @@
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                 <StackPanel Grid.Column="2" Spacing="5">
-                    <TextBlock Text="版本号" FontSize="12"
+                    <TextBlock x:Name="AgentVersionHeader" Text="" FontSize="12"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock x:Name="AgentVersionText" Text="—" FontSize="13" FontWeight="Medium"
                         TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -108,9 +114,9 @@
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                 <StackPanel Grid.Column="4" Spacing="5">
-                    <TextBlock Text="最近刷新" FontSize="12"
+                    <TextBlock x:Name="LastRefreshHeader" Text="" FontSize="12"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock x:Name="LastRefreshText" Text="暂无" FontSize="13" FontWeight="Medium"
+                    <TextBlock x:Name="LastRefreshText" Text="" FontSize="13" FontWeight="Medium"
                         TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                         AutomationProperties.AutomationId="LastRefreshText" />
                 </StackPanel>
@@ -119,16 +125,16 @@
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
             <Button x:Name="RescanButton" MinHeight="32" Padding="12,4"
-                AutomationProperties.AutomationId="RescanButton" AutomationProperties.Name="重新扫描">
+                AutomationProperties.AutomationId="RescanButton" AutomationProperties.Name="">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Path Width="16" Height="16" Stretch="Uniform" Stroke="{ThemeResource TextFillColorPrimaryBrush}"
                         StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                         Data="M3 12 A9 9 0 0 1 18.36 5.64 L21 8 M21 3 L21 8 L16 8 M21 12 A9 9 0 0 1 5.64 18.36 L3 16 M3 21 L3 16 L8 16" />
-                    <TextBlock Text="重新扫描" VerticalAlignment="Center" />
+                    <TextBlock x:Name="RescanButtonLabel" Text="" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
             <Button x:Name="PauseButton" Style="{StaticResource AccentButtonStyle}" MinHeight="32" Padding="12,4"
-                AutomationProperties.AutomationId="PauseButton" AutomationProperties.Name="暂停保护">
+                AutomationProperties.AutomationId="PauseButton" AutomationProperties.Name="">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Path x:Name="PauseIconPause" Width="16" Height="16" Stretch="None"
                         Stroke="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
@@ -138,26 +144,26 @@
                         Stroke="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                         StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                         Data="M5.2 3.2 L12.6 8 L5.2 12.8 Z" />
-                    <TextBlock x:Name="PauseButtonLabel" Text="暂停保护" VerticalAlignment="Center"
+                    <TextBlock x:Name="PauseButtonLabel" Text="" VerticalAlignment="Center"
                         Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                 </StackPanel>
             </Button>
             <Button x:Name="LogsButton" MinHeight="32" Padding="12,4"
-                AutomationProperties.AutomationId="LogsButton" AutomationProperties.Name="打开日志目录">
+                AutomationProperties.AutomationId="LogsButton" AutomationProperties.Name="">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Path Width="16" Height="16" Stretch="Uniform" Stroke="{ThemeResource TextFillColorPrimaryBrush}"
                         StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                         Data="M3.5 16.8 L3.5 7.2 C3.5 5.9 4.4 5 5.7 5 L9.4 5 L11.4 7 L18.3 7 C19.6 7 20.5 7.9 20.5 9.2 L20.5 16.8 C20.5 18.1 19.6 19 18.3 19 L5.7 19 C4.4 19 3.5 18.1 3.5 16.8 Z" />
-                    <TextBlock Text="打开日志目录" VerticalAlignment="Center" />
+                    <TextBlock x:Name="LogsButtonLabel" Text="" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
             <Button x:Name="StartupButton" MinHeight="32" Padding="12,4"
-                AutomationProperties.AutomationId="StartupButton" AutomationProperties.Name="登录启动：关闭">
+                AutomationProperties.AutomationId="StartupButton" AutomationProperties.Name="">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Path Width="16" Height="16" Stretch="Uniform" Stroke="{ThemeResource TextFillColorPrimaryBrush}"
                         StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                         Data="M4 12 A8 8 0 1 1 12 20 A8 8 0 1 1 4 12 Z M12 7.5 L12 12 L15 13.8" />
-                    <TextBlock x:Name="StartupButtonLabel" Text="登录启动：关闭" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StartupButtonLabel" Text="" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
         </StackPanel>
@@ -178,9 +184,9 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Grid.Row="0" Grid.RowSpan="2" Spacing="2" VerticalAlignment="Center" Width="190">
-                    <TextBlock Text="战网账号" FontSize="14" FontWeight="SemiBold"
+                    <TextBlock x:Name="AccountCardTitleText" Text="" FontSize="14" FontWeight="SemiBold"
                         Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="AccountPrimaryText" Text="战网当前：未知" FontSize="11"
+                    <TextBlock x:Name="AccountPrimaryText" Text="" FontSize="11"
                         TextWrapping="Wrap"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         AutomationProperties.AutomationId="AccountPrimaryText" />
@@ -189,58 +195,57 @@
                 <ComboBox x:Name="AccountComboBox" Grid.Column="1" Grid.Row="0" MinHeight="32"
                     VerticalAlignment="Center" HorizontalAlignment="Stretch"
                     MinWidth="120"
-                    PlaceholderText="尚未保存可切换账号"
+                    PlaceholderText=""
                     AutomationProperties.AutomationId="AccountComboBox"
-                    AutomationProperties.Name="选择战网账号" />
+                    AutomationProperties.Name="" />
 
                 <StackPanel Grid.Column="1" Grid.Row="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Left">
                     <Button x:Name="AccountSwitchButton" MinHeight="32" Padding="12,4"
                         VerticalAlignment="Center"
-                        AutomationProperties.AutomationId="AccountSwitchButton" AutomationProperties.Name="切换战网账号">
+                        AutomationProperties.AutomationId="AccountSwitchButton" AutomationProperties.Name="">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Path Width="14" Height="14" Stretch="Uniform"
                                 Stroke="{ThemeResource TextFillColorPrimaryBrush}"
                                 StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                 Data="M6 3 L11 8 L6 13 M11 8 L2 8 M14 3 A6.5 6.5 0 1 1 14 13" />
-                            <TextBlock x:Name="AccountSwitchButtonLabel" Text="切换账号" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AccountSwitchButtonLabel" Text="" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
 
                     <Button x:Name="AccountDeleteButton" MinHeight="32" Padding="12,4"
                         VerticalAlignment="Center"
-                        ToolTipService.ToolTip="删除选中的已保存账号"
-                        AutomationProperties.AutomationId="AccountDeleteButton" AutomationProperties.Name="删除所选已保存账号">
+                        AutomationProperties.AutomationId="AccountDeleteButton" AutomationProperties.Name="">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Path Width="14" Height="14" Stretch="Uniform"
                                 Stroke="{ThemeResource TextFillColorPrimaryBrush}"
                                 StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                 Data="M3 6 L21 6 M8 6 L8 4 C8 2.9 8.9 2 10 2 L14 2 C15.1 2 16 2.9 16 4 L16 6 M19 6 L19 20 C19 21.1 18.1 22 17 22 L7 22 C5.9 22 5 21.1 5 20 L5 6 M10 11 L10 17 M14 11 L14 17" />
-                            <TextBlock Text="删除所选" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AccountDeleteButtonLabel" Text="" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
 
                     <Button x:Name="AccountCaptureButton" MinHeight="32" Padding="12,4"
                         VerticalAlignment="Center"
-                        AutomationProperties.AutomationId="AccountCaptureButton" AutomationProperties.Name="保存当前登录账号">
+                        AutomationProperties.AutomationId="AccountCaptureButton" AutomationProperties.Name="">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Path Width="14" Height="14" Stretch="Uniform"
                                 Stroke="{ThemeResource TextFillColorPrimaryBrush}"
                                 StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                 Data="M8 2 L8 10 M5 7 L8 10 L11 7 M2 11 L2 13.5 C2 14.3 2.7 15 3.5 15 L12.5 15 C13.3 15 14 14.3 14 13.5 L14 11" />
-                            <TextBlock Text="保存当前账号" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AccountCaptureButtonLabel" Text="" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </StackPanel>
 
                 <TextBlock x:Name="AccountFeedbackText" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" FontSize="12" TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="尚未保存可切换账号"
+                    Text=""
                     AutomationProperties.AutomationId="AccountFeedbackText" />
             </Grid>
         </Border>
 
         <Grid Grid.Row="4" MinHeight="22" VerticalAlignment="Center">
-            <TextBlock Text="产品保护状态" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock x:Name="ProductSectionTitleText" Text="" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
             <TextBlock x:Name="ProductSummaryText" HorizontalAlignment="Right" VerticalAlignment="Center"
                 FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                 AutomationProperties.AutomationId="ProductSummaryText" />
@@ -266,27 +271,27 @@
                             <ColumnDefinition Width="17*" />
                             <ColumnDefinition Width="25.5*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="产品" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="HeaderProductText" Grid.Column="0" Text="" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Product" />
-                        <TextBlock Grid.Column="1" Text="类型" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="HeaderKindText" Grid.Column="1" Text="" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Kind" />
-                        <TextBlock Grid.Column="2" Text="区域" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="HeaderRegionText" Grid.Column="2" Text="" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Region" />
-                        <TextBlock Grid.Column="3" Text="版本" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="HeaderVersionText" Grid.Column="3" Text="" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Version" />
-                        <TextBlock Grid.Column="4" Text="状态" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="HeaderStatusText" Grid.Column="4" Text="" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Status" />
-                        <TextBlock Grid.Column="5" Text="错误" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock x:Name="HeaderErrorText" Grid.Column="5" Text="" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Error" />
@@ -304,7 +309,7 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360"
                         TextAlignment="Center" TextWrapping="Wrap" FontSize="13"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="暂未识别到 WoW 产品"
+                        Text=""
                         AutomationProperties.AutomationId="EmptyProductsText" />
                 </Grid>
             </Grid>

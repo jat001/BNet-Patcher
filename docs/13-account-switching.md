@@ -150,11 +150,11 @@
   - `AccountSwitchButton`（“切换账号”）：仅当选中已保存账号且非 `busy` 时启用，文本在切换中变为“切换中…”。点击弹 `MB_YESNO | MB_DEFBUTTON2` 确认框（显示完整邮箱与 BattleTag）后异步切换。
   - `AccountDeleteButton`（“删除所选”）：有选中项（`selectedItem != nullptr`）且非 `busy` 时启用；点击调用 `confirmDeleteSelectedAccount()`（带 `modalLoopDepth() == 0` 守卫与 `ui_exception_caught` 兜底捕获），走 3.4 节确认与删除流程。成功后立即原地刷新列表（`lastRenderSignature_` 与 `lastAccountListSignature_` 清空后走 `renderSnapshotSafe`）；若删除的是下拉框当前选中项，`desiredId` 失效后按“优先当前登录 `isPrimary`、其次第一个剩余账号”自动改选，列表空了则 `SelectedIndex=-1` 并禁用切换/删除按钮。确认返回后若删除失败（非 `snapshot_not_found`）再顺序弹出一次 `MB_OK` 警告框（此时前一个确认框的模态循环已退出、`modalLoopDepth_` 已归零，不构成嵌套模态）。
   - `AccountCaptureButton`（“保存当前账号”）：非 `busy` 时可用，点击弹出上述三栏 `ContentDialog`（`DefaultContentDialogStyle`）。所有子控件只 `Append` 一次（避免重复 `Append` 同一 XAML 元素抛 `0x800F1000`）。
-  - `AccountFeedbackText`：0 已保存账号时显示“尚未保存可切换账号，请登录战网后保存当前账号。”，有已保存账号且无最近操作结果时显示“已保存 N 个可切换账号”（`queryAccountState` 生成；此前 `statusText` 默认固定写死“尚未保存”，导致已有 5 个已保存账号时仍提示尚未保存，已由截图发现并修复）；有收录/切换/删除操作后显示最近操作结果并按 `success`（绿）/ `warning`（琥珀）/ `error`（红）着色（Controller 轮询在 `lastResultKind` 或 `lastResultTime` 非空时保留该结果提示），不进入顶部 `ErrorBanner` 或 `OverallStatus`。
+  - `AccountFeedbackText`：0 已保存账号时显示“尚未保存可切换账号，请登录战网后保存当前账号。”，有已保存账号且无最近操作结果时显示“已保存 N 个可切换账号”（`queryAccountState` 生成；此前 `statusText` 默认固定写死“尚未保存”，导致已有 5 个已保存账号时仍提示尚未保存，已由截图发现并修复）；有收录/切换/删除操作后显示最近操作结果并按 `success`（绿）/ `warning`（琥珀）/ `error`（红）着色（Controller 轮询在 `lastResultKind` 或 `lastResultTime` 非空时保留该结果提示），不进入顶部 `ErrorBanner` 或 `OverallStatus`。**i18n 渲染（2026-12-31）**：`AccountOpResult` 与 `AccountSnapshotState` 除保留当前语言格式化好的 `message`/`statusText`（供测试与兼容读取）外，还携带 `messageId`/`statusTextId`（`StrId`）及 `arg0`/`arg1`；界面统一用 `formatAccountMessage(id, arg0, arg1)` 渲染（跨服切换结果只把原始区域码如 `CN`/`KR` 存进 `arg1`，环境标签在格式化时按当前语言生成），因此切换界面语言后已有账号提示也会立即重译，写入失败回退等 `messageId == StrId::None` 时回退到 `message`/`statusText` 原文。日志仍只记 `code`/`result_code`，绝不记 `message` 或 `statusText`。
 - **尺寸**：默认 `1040x790` DIP，最小 `720x560` DIP；最小宽度下账号卡片各列与按钮总宽不横向溢出。
 - **托盘右键“切换战网账号”子菜单**：
   - 只列出已保存凭据的账号（格式同 `accountDisplayLabel`，当前默认账号附 `（当前）`）；没有已保存账号时只显示一行置灰“（尚未保存账号）”，底部始终附“保存当前账号…”。`busy` 时全部置灰防重复点击。
-  - 命令 ID：`ID_TRAY_ACCOUNT_CAPTURE = 1008`；账号动态项从 `ID_TRAY_ACCOUNT_SWITCH_BASE = 2000` 起（上限 128 个），原菜单 ID `1001–1007` 不变。子菜单 `HMENU` 挂到主菜单后由末尾 `DestroyMenu(menu)` 级联销毁，不二次销毁句柄。菜单仍在隐藏普通顶层窗口接收 `WM_COMMAND`。
+  - 命令 ID：`ID_TRAY_ACCOUNT_CAPTURE = 1008`；界面语言菜单 `ID_TRAY_LANG_AUTO/ZHCN/ENUS = 1009/1010/1011`；账号动态项从 `ID_TRAY_ACCOUNT_SWITCH_BASE = 2000` 起（上限 128 个），原菜单 ID `1001–1007` 不变。子菜单 `HMENU` 挂到主菜单后由末尾 `DestroyMenu(menu)` 级联销毁，不二次销毁句柄。菜单仍在隐藏普通顶层窗口接收 `WM_COMMAND`。
 
 ## 5. 日志与隐私
 

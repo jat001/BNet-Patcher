@@ -36,6 +36,8 @@ public:
     bool paused() const;
     bool launchAtLogin() const { return settings_.launchAtLogin; }
     std::string startupError() const { return startupError_; }
+    std::string uiLanguagePreference() const { return settings_.uiLanguage; }
+    bool setUiLanguagePreference(const std::string& preference);
 
     // Tracked Win32 modal MessageBox wrapper: while a modal message pump is running on the UI thread,
     // timer ticks skip XAML rebuilds, new modal prompts are not stacked, and exit is deferred safely.

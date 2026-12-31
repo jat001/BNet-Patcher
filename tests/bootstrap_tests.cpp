@@ -1,4 +1,5 @@
 #include "bootstrap.hpp"
+#include "i18n.hpp"
 
 #include <WindowsAppSDK-VersionInfo.h>
 #include <appmodel.h>
@@ -49,6 +50,7 @@ bool containsAll(const std::wstring& text, std::initializer_list<const wchar_t*>
 } // namespace
 
 int main() {
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
     check(bnp::formatHresult(static_cast<HRESULT>(0x80073CF1)) == L"0x80073CF1", "HRESULT hex formatting is 8 digits");
     check(bnp::formatHresult(S_OK) == L"0x00000000", "S_OK formats as zero HRESULT");
 
@@ -103,6 +105,17 @@ int main() {
         containsAll(realMiss.errorMessage, { L"请手动安装", L"Windows App SDK 1.8" }),
         "real Bootstrapper failure for unavailable version fails closed with formatted message");
     std::printf("real_missing_version_hr=0x%08X\n", static_cast<unsigned int>(realMiss.hr));
+
+    // 6. English (en-US) bootstrap failure message localization.
+    bnp::setActiveUiLanguage(bnp::UiLanguage::EnUS);
+    const auto enMessage = bnp::formatBootstrapFailureMessage(missingPackageHr);
+    check(containsAll(enMessage, {
+        L"Windows App SDK 1.8", L"Microsoft.WindowsAppRuntime.1.8", L"Install",
+        L"8000.616.304.0", L"--scan", L"--verify-agent", L"0x",
+    }), "en-US bootstrap failure message names runtime, manual install and read-only CLI");
+    check(enMessage.find(L"请手动安装") == std::wstring::npos,
+        "en-US bootstrap failure message has no Chinese text");
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
 
     if (failures != 0) {
         std::fprintf(stderr, "%d bootstrap test(s) failed\n", failures);

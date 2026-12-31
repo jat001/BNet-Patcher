@@ -1,5 +1,6 @@
 #include "tray.hpp"
 
+#include "i18n.hpp"
 #include "status_text.hpp"
 #include "utility.hpp"
 
@@ -179,6 +180,15 @@ LRESULT TrayApp::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         case ID_TRAY_PAUSE: if (callbacks_.togglePause) callbacks_.togglePause(); break;
         case ID_TRAY_STARTUP: if (callbacks_.toggleStartup) callbacks_.toggleStartup(); break;
         case ID_TRAY_ACCOUNT_CAPTURE: if (callbacks_.captureCurrentAccount) callbacks_.captureCurrentAccount(); break;
+        case ID_TRAY_LANG_AUTO:
+            if (callbacks_.setUiLanguagePreference) callbacks_.setUiLanguagePreference("auto");
+            break;
+        case ID_TRAY_LANG_ZHCN:
+            if (callbacks_.setUiLanguagePreference) callbacks_.setUiLanguagePreference("zh-CN");
+            break;
+        case ID_TRAY_LANG_ENUS:
+            if (callbacks_.setUiLanguagePreference) callbacks_.setUiLanguagePreference("en-US");
+            break;
         case ID_TRAY_EXIT: if (callbacks_.exitApplication) callbacks_.exitApplication(); break;
         default: {
             const UINT commandId = LOWORD(wParam);
@@ -217,7 +227,9 @@ bool TrayApp::createTrayIcon(std::string& error) {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = WM_TRAY_CALLBACK;
     data.hIcon = icons_[static_cast<int>(OverallStatus::Yellow)];
-    wcscpy_s(data.szTip, L"BNet-Patcher - 正在启动");
+    const auto startingTip = tr(StrId::TrayStartingTip);
+    wcsncpy_s(data.szTip, startingTip.c_str(), _TRUNCATE);
+    lastTip_ = startingTip;
     trayAdded_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
     if (!trayAdded_) {
         error = "tray_icon_add_failed";
@@ -239,13 +251,15 @@ void TrayApp::setOverallIcon(OverallStatus status) {
     wcsncpy_s(data.szTip, text.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &data);
     iconStatus_ = status;
+    lastTip_ = text;
     iconInitialized_ = true;
 }
 
 void TrayApp::pollStatus() {
     if (!trayAdded_ || !callbacks_.overallStatus) return;
     const auto status = callbacks_.overallStatus();
-    if (!iconInitialized_ || status != iconStatus_) {
+    const auto tip = L"BNet-Patcher - " + overallStatusLabel(status);
+    if (!iconInitialized_ || status != iconStatus_ || tip != lastTip_) {
         setOverallIcon(status);
     }
 }
@@ -255,10 +269,10 @@ void TrayApp::showMenu() {
     if (!menu) return;
     const bool paused = callbacks_.paused && callbacks_.paused();
     const bool startup = callbacks_.launchAtLogin && callbacks_.launchAtLogin();
-    AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_TRAY_OPEN, L"打开状态窗口");
-    AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, L"打开设置文件");
-    AppendMenuW(menu, MF_STRING, ID_TRAY_LOGS, L"打开日志目录");
-    AppendMenuW(menu, MF_STRING, ID_TRAY_RESCAN, L"重新扫描");
+    AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_TRAY_OPEN, tr(StrId::TrayOpenWindow).c_str());
+    AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, tr(StrId::TrayOpenSettings).c_str());
+    AppendMenuW(menu, MF_STRING, ID_TRAY_LOGS, tr(StrId::ButtonOpenLogs).c_str());
+    AppendMenuW(menu, MF_STRING, ID_TRAY_RESCAN, tr(StrId::ButtonRescan).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     menuAccountIds_.clear();
@@ -274,20 +288,32 @@ void TrayApp::showMenu() {
             AppendMenuW(accountMenu, flags, commandId, widen(item.label).c_str());
         }
         if (menuAccountIds_.empty()) {
-            AppendMenuW(accountMenu, MF_GRAYED, 0, L"（尚未保存账号）");
+            AppendMenuW(accountMenu, MF_GRAYED, 0, tr(StrId::TrayAccountEmpty).c_str());
         }
         AppendMenuW(accountMenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(accountMenu, MF_STRING | (accountBusyNow ? MF_GRAYED : 0),
-            ID_TRAY_ACCOUNT_CAPTURE, L"保存当前账号…");
-        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(accountMenu), L"切换战网账号")) {
+            ID_TRAY_ACCOUNT_CAPTURE, tr(StrId::TrayCaptureCurrent).c_str());
+        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(accountMenu), tr(StrId::TrayAccountMenu).c_str())) {
             DestroyMenu(accountMenu);
         }
     }
 
-    AppendMenuW(menu, MF_STRING, ID_TRAY_PAUSE, paused ? L"恢复保护" : L"暂停保护");
-    AppendMenuW(menu, MF_STRING | (startup ? MF_CHECKED : 0), ID_TRAY_STARTUP, L"登录 Windows 后启动");
+    if (HMENU langMenu = CreatePopupMenu()) {
+        const std::string pref = callbacks_.uiLanguagePreference ? callbacks_.uiLanguagePreference() : "auto";
+        const auto itemFlag = [](bool checked) -> UINT { return MF_STRING | (checked ? MF_CHECKED : 0); };
+        AppendMenuW(langMenu, itemFlag(pref == "auto"), ID_TRAY_LANG_AUTO, tr(StrId::LanguageAutoLabel).c_str());
+        AppendMenuW(langMenu, itemFlag(pref == "zh-CN"), ID_TRAY_LANG_ZHCN, L"简体中文");
+        AppendMenuW(langMenu, itemFlag(pref == "en-US"), ID_TRAY_LANG_ENUS, L"English");
+        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(langMenu), tr(StrId::TrayLanguageMenu).c_str())) {
+            DestroyMenu(langMenu);
+        }
+    }
+
+    AppendMenuW(menu, MF_STRING, ID_TRAY_PAUSE,
+        paused ? tr(StrId::ButtonResume).c_str() : tr(StrId::ButtonPause).c_str());
+    AppendMenuW(menu, MF_STRING | (startup ? MF_CHECKED : 0), ID_TRAY_STARTUP, tr(StrId::TrayStartup).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"退出");
+    AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, tr(StrId::TrayExit).c_str());
     POINT point{};
     GetCursorPos(&point);
     SetForegroundWindow(trayWindow_);

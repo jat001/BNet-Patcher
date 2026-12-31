@@ -1,5 +1,7 @@
 #pragma once
 
+#include "i18n.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -46,7 +48,10 @@ struct AccountSnapshotState {
     std::string primaryBattleTag;
     std::string primaryRegion;
     bool busy = false;
-    std::string statusText = "尚未保存可切换账号，请登录战网后保存当前账号。";
+    StrId statusTextId = StrId::AccountStatusEmpty;
+    std::string statusTextArg0;
+    std::string statusTextArg1;
+    std::string statusText = trUtf8(StrId::AccountStatusEmpty);
     std::string lastResultKind;
     std::string lastResultTime;
 };
@@ -54,8 +59,17 @@ struct AccountSnapshotState {
 struct AccountOpResult {
     bool ok = false;
     std::string code;
-    std::string message; // Short user-facing text; never written to logs.
+    std::string message; // Localized at creation for compatibility; never written to logs.
+    StrId messageId = StrId::None;
+    std::string messageArg0;
+    std::string messageArg1;
 };
+
+// Formats an account status/op message in the currently active UI language (re-localizable after language switch).
+std::wstring formatAccountMessage(StrId id, const std::string& arg0, const std::string& arg1);
+std::string formatAccountMessageUtf8(StrId id, const std::string& arg0, const std::string& arg1);
+AccountOpResult makeAccountOpResult(bool ok, std::string code, StrId id,
+    std::string arg0 = {}, std::string arg1 = {});
 
 // One row of Battle.net's CachedData.db login_cache table (metadata only).
 struct BattleTagRecord {

@@ -21,6 +21,8 @@ namespace winrt::BNetPatcher::implementation
 
         void initializeHostWindow();
         void showWindowNow();
+        void applyStaticTexts();
+        void syncUiLanguageCombo();
         void syncHeaderWidth();
         void renderSnapshot();
         void renderSnapshotSafe(std::string_view handler = "render");
@@ -39,6 +41,7 @@ namespace winrt::BNetPatcher::implementation
         bool allowClose_ = false;
         bool subclassAttached_ = false;
         bool updatingAccountCombo_ = false;
+        bool updatingUiLanguageCombo_ = false;
         bool exitingUi_ = false;
         bool rendering_ = false;
         HWND hwnd_ = nullptr;

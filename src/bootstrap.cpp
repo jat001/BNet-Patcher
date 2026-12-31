@@ -1,5 +1,7 @@
 #include "bootstrap.hpp"
 
+#include "i18n.hpp"
+
 #include <WindowsAppSDK-VersionInfo.h>
 
 #include <cstdio>
@@ -13,10 +15,7 @@ std::wstring formatHresult(HRESULT hr) {
 }
 
 std::wstring formatBootstrapFailureMessage(HRESULT hr) {
-    return
-        L"无法加载 Windows App SDK 1.8 Runtime（HRESULT " + formatHresult(hr) + L"）。\r\n"
-        L"请手动安装 Microsoft.WindowsAppRuntime.1.8 x64（框架版本 ≥ 8000.616.304.0）后重试。\r\n"
-        L"只读命令行 --scan、--verify-agent 不受影响。";
+    return trFormat(StrId::BootstrapFailureMessage, {formatHresult(hr)});
 }
 
 BootstrapOutcome initializeAppRuntime(
@@ -40,7 +39,7 @@ BootstrapOutcome initializeAppRuntime(
     }
     outcome.errorMessage = formatBootstrapFailureMessage(outcome.hr);
     if (showErrorDialog) {
-        MessageBoxW(nullptr, outcome.errorMessage.c_str(), L"BNet-Patcher - 缺少运行时",
+        MessageBoxW(nullptr, outcome.errorMessage.c_str(), tr(StrId::TitleMissingRuntime).c_str(),
             MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     }
     return outcome;

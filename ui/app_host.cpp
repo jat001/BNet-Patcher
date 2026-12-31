@@ -2,6 +2,7 @@
 #include "host_context.hpp"
 
 #include "App.xaml.h"
+#include "i18n.hpp"
 #include "utility.hpp"
 
 namespace bnp {
@@ -27,13 +28,17 @@ int runWinUiHost(HINSTANCE instance, const Settings& settings,
         winrt::Microsoft::UI::Xaml::Application::Start(
             [](auto&&) { winrt::make<winrt::BNetPatcher::implementation::App>(); });
     } catch (const winrt::hresult_error& error) {
-        MessageBoxW(nullptr, error.message().c_str(), L"BNet-Patcher - 界面运行失败", MB_OK | MB_ICONERROR);
+        const auto title = bnp::tr(bnp::StrId::TitleUiRunFailed);
+        MessageBoxW(nullptr, error.message().c_str(), title.c_str(), MB_OK | MB_ICONERROR);
         result = 1;
     } catch (const std::exception& error) {
-        MessageBoxW(nullptr, widen(error.what()).c_str(), L"BNet-Patcher - 界面运行失败", MB_OK | MB_ICONERROR);
+        const auto title = bnp::tr(bnp::StrId::TitleUiRunFailed);
+        MessageBoxW(nullptr, widen(error.what()).c_str(), title.c_str(), MB_OK | MB_ICONERROR);
         result = 1;
     } catch (...) {
-        MessageBoxW(nullptr, L"WinUI 界面发生未知错误。", L"BNet-Patcher - 界面运行失败", MB_OK | MB_ICONERROR);
+        const auto text = bnp::tr(bnp::StrId::MsgUiUnknownError);
+        const auto title = bnp::tr(bnp::StrId::TitleUiRunFailed);
+        MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_OK | MB_ICONERROR);
         result = 1;
     }
 

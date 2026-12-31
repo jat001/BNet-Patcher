@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
+#include "i18n.hpp"
 
 namespace winrt::BNetPatcher::implementation
 {
@@ -19,7 +20,8 @@ namespace winrt::BNetPatcher::implementation
         }
         catch (const winrt::hresult_error& error)
         {
-            MessageBoxW(nullptr, error.message().c_str(), L"BNet-Patcher - 窗口创建失败", MB_OK | MB_ICONERROR);
+            const auto title = bnp::tr(bnp::StrId::TitleWindowCreateFailed);
+            MessageBoxW(nullptr, error.message().c_str(), title.c_str(), MB_OK | MB_ICONERROR);
             winrt::Microsoft::UI::Xaml::Application::Current().Exit();
         }
     }

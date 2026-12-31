@@ -1,9 +1,11 @@
 #include "adapter.hpp"
+#include "i18n.hpp"
 #include "native_injector.hpp"
 #include "native_protocol.hpp"
 #include "logger.hpp"
 #include "product.hpp"
 #include "settings.hpp"
+#include "status_text.hpp"
 #include "utility.hpp"
 
 #include <nlohmann/json.hpp>
@@ -29,7 +31,7 @@ void check(bool condition, std::string_view name) {
 }
 
 template<typename A, typename B>
-void equal(const A& actual, const B& expected, std::string_view name) {
+void expectEq(const A& actual, const B& expected, std::string_view name) {
     if (actual == expected) return;
     ++failures;
     std::cerr << "FAIL: " << name << '\n';
@@ -134,51 +136,52 @@ std::string normalized(const std::filesystem::path& path) {
 void testBuildInfoAndRegions() {
     const auto cn = bnp::parseBuildInfo(buildInfo("wow", "cn",
         "Windows x86_64 CN? acct-CHN? geoip-CN? enUS speech?:Windows x86_64 CN? zhCN text?"));
-    equal(cn.product, "wow", "active build product");
-    equal(static_cast<int>(bnp::classifyRegion(cn)), static_cast<int>(bnp::Region::CN), "CN tag classification");
+    expectEq(cn.product, "wow", "active build product");
+    expectEq(static_cast<int>(bnp::classifyRegion(cn)), static_cast<int>(bnp::Region::CN), "CN tag classification");
     const auto global = bnp::parseBuildInfo(buildInfo("wow_classic", "kr",
         "Windows x86_64 KR? acct-CHN? geoip-CN? zhCN text?"));
-    equal(static_cast<int>(bnp::classifyRegion(global)), static_cast<int>(bnp::Region::Global),
+    expectEq(static_cast<int>(bnp::classifyRegion(global)), static_cast<int>(bnp::Region::Global),
         "account tags do not make a CN install");
     const auto conflicting = bnp::parseBuildInfo(buildInfo("wow", "cn", "Windows x86_64 CN? KR? zhCN text?"));
-    equal(static_cast<int>(bnp::classifyRegion(conflicting)), static_cast<int>(bnp::Region::Unknown),
+    expectEq(static_cast<int>(bnp::classifyRegion(conflicting)), static_cast<int>(bnp::Region::Unknown),
         "conflicting regions fail closed");
     const auto accountOnly = bnp::parseBuildInfo(buildInfo("wow", "kr", "acct-CHN? geoip-CN?"));
-    equal(static_cast<int>(bnp::classifyRegion(accountOnly)), static_cast<int>(bnp::Region::Unknown),
+    expectEq(static_cast<int>(bnp::classifyRegion(accountOnly)), static_cast<int>(bnp::Region::Unknown),
         "missing regional tag is unknown");
     const auto mixedBranch = bnp::parseBuildInfo(buildInfo("wow", "kr", "Windows x86_64 CN?"));
-    equal(static_cast<int>(bnp::classifyRegion(mixedBranch)), static_cast<int>(bnp::Region::Unknown),
+    expectEq(static_cast<int>(bnp::classifyRegion(mixedBranch)), static_cast<int>(bnp::Region::Unknown),
         "branch and tag conflict is unknown");
     check(bnp::parseBuildInfo("not build info").product.empty(), "malformed build info rejected");
 }
 
 void testProductsAndPolicies() {
-    equal(bnp::canonicalProduct("wow_classic_anniversary", "wow_anniversary"), "wow_anniversary", "anniversary alias");
-    equal(static_cast<int>(bnp::identifyProduct("wow_classic_era_ptr", "wow_classic_era_ptr")),
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
+    expectEq(bnp::canonicalProduct("wow_classic_anniversary", "wow_anniversary"), "wow_anniversary", "anniversary alias");
+    expectEq(static_cast<int>(bnp::identifyProduct("wow_classic_era_ptr", "wow_classic_era_ptr")),
         static_cast<int>(bnp::ProductKind::PTR), "PTR kind");
-    equal(static_cast<int>(bnp::identifyProduct("wow_beta", "wow_beta")),
+    expectEq(static_cast<int>(bnp::identifyProduct("wow_beta", "wow_beta")),
         static_cast<int>(bnp::ProductKind::Beta), "Beta kind");
-    equal(bnp::productDisplayName(bnp::ProductKind::Retail, "WoW"), "魔兽世界", "Retail official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Classic, "WoWClassic"), "魔兽世界（经典怀旧服）", "Classic official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Era, "wow_classic_era"), "旧世经典服务器", "Era official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Anniversary, "wow_anniversary"), "“燃烧的远征”周年纪念", "Anniversary official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Forever, "WoWF"), "《魔兽世界》：“无限”", "Forever official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Titan, "WoWClassicTitan"), "泰坦重铸", "Titan official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::PTR, "WoW PTR"), "公开测试服", "PTR official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Beta, "WoW Beta"), "Beta测试", "Beta official zhCN name");
-    equal(bnp::productDisplayName(bnp::ProductKind::Unknown, "custom_uid"), "custom_uid", "Unknown keeps product label");
-    equal(bnp::productKindName(bnp::ProductKind::Retail), "正式", "Retail official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Classic), "经典怀旧服", "Classic official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Era), "经典怀旧服", "Era official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Anniversary), "经典怀旧服", "Anniversary official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Forever), "“无限”", "Forever official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Titan), "经典怀旧服", "Titan official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::PTR), "公开测试服", "PTR official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Beta), "Beta测试", "Beta official zhCN kind");
-    equal(bnp::productKindName(bnp::ProductKind::Unknown), "未知", "Unknown official zhCN kind");
-    equal(static_cast<int>(bnp::identifyProduct("wow_future", "WoW")),
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Retail, "WoW"), "魔兽世界", "Retail official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Classic, "WoWClassic"), "魔兽世界（经典怀旧服）", "Classic official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Era, "wow_classic_era"), "旧世经典服务器", "Era official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Anniversary, "wow_anniversary"), "“燃烧的远征”周年纪念", "Anniversary official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Forever, "WoWF"), "《魔兽世界》：“无限”", "Forever official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Titan, "WoWClassicTitan"), "泰坦重铸", "Titan official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::PTR, "WoW PTR"), "公开测试服", "PTR official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Beta, "WoW Beta"), "Beta测试", "Beta official zhCN name");
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Unknown, "custom_uid"), "custom_uid", "Unknown keeps product label");
+    expectEq(bnp::productKindName(bnp::ProductKind::Retail), "正式", "Retail official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Classic), "经典怀旧服", "Classic official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Era), "经典怀旧服", "Era official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Anniversary), "经典怀旧服", "Anniversary official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Forever), "“无限”", "Forever official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Titan), "经典怀旧服", "Titan official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::PTR), "公开测试服", "PTR official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Beta), "Beta测试", "Beta official zhCN kind");
+    expectEq(bnp::productKindName(bnp::ProductKind::Unknown), "未知", "Unknown official zhCN kind");
+    expectEq(static_cast<int>(bnp::identifyProduct("wow_future", "WoW")),
         static_cast<int>(bnp::ProductKind::Unknown), "unknown UID never borrows a known product policy");
-    equal(bnp::titanLocales().size(), 10U, "Titan fixed size");
+    expectEq(bnp::titanLocales().size(), 10U, "Titan fixed size");
     check(std::none_of(bnp::titanLocales().begin(), bnp::titanLocales().end(), [](const auto& locale) {
         return locale.code == "itIT" || locale.mask != 3;
     }), "Titan masks and itIT exclusion");
@@ -187,34 +190,34 @@ void testProductsAndPolicies() {
     global.kind = bnp::ProductKind::Retail;
     global.region = bnp::Region::Global;
     global.supported = {{"enUS", 3}, {"zhCN", 3}};
-    equal(static_cast<int>(bnp::evaluatePolicy(global).action), static_cast<int>(bnp::PolicyAction::SkipGlobal), "global skip");
+    expectEq(static_cast<int>(bnp::evaluatePolicy(global).action), static_cast<int>(bnp::PolicyAction::SkipGlobal), "global skip");
     global.region = bnp::Region::CN;
     auto restore = bnp::evaluatePolicy(global);
-    equal(static_cast<int>(restore.action), static_cast<int>(bnp::PolicyAction::Patch), "non Titan CN patch");
+    expectEq(static_cast<int>(restore.action), static_cast<int>(bnp::PolicyAction::Patch), "non Titan CN patch");
     check(bnp::sameLocales(restore.target, global.supported), "restore own locales");
     global.kind = bnp::ProductKind::PTR;
-    equal(static_cast<int>(bnp::evaluatePolicy(global).action), static_cast<int>(bnp::PolicyAction::SkipReadOnly), "PTR read only");
+    expectEq(static_cast<int>(bnp::evaluatePolicy(global).action), static_cast<int>(bnp::PolicyAction::SkipReadOnly), "PTR read only");
     global.kind = bnp::ProductKind::Unknown;
-    equal(static_cast<int>(bnp::evaluatePolicy(global).action), static_cast<int>(bnp::PolicyAction::SkipUnknown), "unknown never patch");
+    expectEq(static_cast<int>(bnp::evaluatePolicy(global).action), static_cast<int>(bnp::PolicyAction::SkipUnknown), "unknown never patch");
     auto merged = bnp::mergeLocale({}, "frFR", 1);
     merged = bnp::mergeLocale(std::move(merged), "frFR", 2);
-    equal(merged.size(), 1U, "locale merging does not duplicate");
-    equal(merged.front().mask, 3U, "locale masks use bitwise OR");
+    expectEq(merged.size(), 1U, "locale merging does not duplicate");
+    expectEq(merged.front().mask, 3U, "locale masks use bitwise OR");
 }
 
 void testProtobufAndJson() {
     const auto database = productDatabaseEntry("wow_classic_anniversary", "wow_anniversary",
         "Z:/WoW/anniversary", "kr");
     const auto products = bnp::parseAgentProductDatabase({database.begin(), database.end()});
-    equal(products.size(), 1U, "product DB entry");
-    equal(products.at(0).uid, "wow_classic_anniversary", "product DB UID");
-    equal(products.at(0).buildProduct, "wow_anniversary", "product DB build product");
-    equal(products.at(0).installedLocales.size(), 3U, "product DB installed locales");
-    equal(products.at(0).installedLocales.at(0).mask, 3U, "product DB installed masks");
+    expectEq(products.size(), 1U, "product DB entry");
+    expectEq(products.at(0).uid, "wow_classic_anniversary", "product DB UID");
+    expectEq(products.at(0).buildProduct, "wow_anniversary", "product DB build product");
+    expectEq(products.at(0).installedLocales.size(), 3U, "product DB installed locales");
+    expectEq(products.at(0).installedLocales.at(0).mask, 3U, "product DB installed masks");
     check(bnp::parseAgentProductDatabase({0x0a, 0xff, 0xff, 0xff}).empty(), "truncated DB rejected");
     const auto masked = bnp::parseProductConfiguration(config("wow_classic", {}, false, true));
     check(masked.has_value(), "split text and speech config accepted");
-    equal(masked->supported.size(), 4U, "split masks merge correct language count");
+    expectEq(masked->supported.size(), 4U, "split masks merge correct language count");
     const auto fr = std::find_if(masked->supported.begin(), masked->supported.end(), [](const auto& locale) {
         return locale.code == "frFR";
     });
@@ -226,8 +229,8 @@ void testProtobufAndJson() {
     const auto retail = bnp::parseProductConfiguration(config("WoW",
         {"enUS", "esMX", "ptBR", "deDE", "esES", "frFR", "itIT", "ruRU", "koKR", "zhTW", "zhCN"}, true));
     check(retail.has_value(), "retail config accepted");
-    equal(retail->cnDisplay.size(), 1U, "CN display parsed independently");
-    equal(retail->cnExtraTags.at(0), "Alternate", "unrelated CN tags retained");
+    expectEq(retail->cnDisplay.size(), 1U, "CN display parsed independently");
+    expectEq(retail->cnExtraTags.at(0), "Alternate", "unrelated CN tags retained");
     const nlohmann::json mismatched = {{"all", {{"config", {{"product", "WoW"},
         {"supported_locales", {"enUS", "zhCN"}}, {"display_locales", {"zhCN"}}}}}}};
     check(!bnp::parseProductConfiguration(mismatched.dump()).has_value(), "display/support mismatch rejected");
@@ -267,22 +270,22 @@ void testDiscovery() {
         check(bnp::writeTextAtomic(cache / hash.substr(0, 2) / hash.substr(2, 2) / hash, content), "fixture config");
     }
     const auto products = bnp::discoverProducts(root / "product.db", cache);
-    equal(products.size(), 5U, "discover all WoW products");
+    expectEq(products.size(), 5U, "discover all WoW products");
     for (const auto& product : products) {
         const auto decision = bnp::evaluatePolicy(product);
         if (product.uid == "wow" || product.uid == "wow_classic_titan") {
-            equal(static_cast<int>(product.region), static_cast<int>(bnp::Region::CN), "fixture CN install");
-            equal(static_cast<int>(decision.action), static_cast<int>(bnp::PolicyAction::Patch), "fixture CN policy");
+            expectEq(static_cast<int>(product.region), static_cast<int>(bnp::Region::CN), "fixture CN install");
+            expectEq(static_cast<int>(decision.action), static_cast<int>(bnp::PolicyAction::Patch), "fixture CN policy");
             if (product.uid == "wow_classic_titan") check(bnp::sameLocales(decision.target, bnp::titanLocales()), "Titan fixed target in discovery");
-            else equal(decision.target.size(), 3U, "Retail keeps own official set");
+            else expectEq(decision.target.size(), 3U, "Retail keeps own official set");
         } else if (product.uid == "wowt") {
-            equal(static_cast<int>(decision.action), static_cast<int>(bnp::PolicyAction::SkipReadOnly), "CN PTR read only");
+            expectEq(static_cast<int>(decision.action), static_cast<int>(bnp::PolicyAction::SkipReadOnly), "CN PTR read only");
             check(decision.target.empty(), "PTR has no mutation target");
         } else {
-            equal(static_cast<int>(product.region), static_cast<int>(bnp::Region::Global), "fixture global install");
-            equal(static_cast<int>(decision.action), static_cast<int>(bnp::PolicyAction::SkipGlobal), "global skip in discovery");
+            expectEq(static_cast<int>(product.region), static_cast<int>(bnp::Region::Global), "fixture global install");
+            expectEq(static_cast<int>(decision.action), static_cast<int>(bnp::PolicyAction::SkipGlobal), "global skip in discovery");
         }
-        equal(product.installed.size(), 3U, "discovery does not change installed locales");
+        expectEq(product.installed.size(), 3U, "discovery does not change installed locales");
     }
     const auto corrupted = buildInfo("wow_classic", "cn", "Windows x86_64 CN?");
     check(bnp::writeTextAtomic(root / "classic" / ".build.info", corrupted), "fixture conflicting identity");
@@ -299,9 +302,15 @@ void testSettingsAndLogging() {
     check(loaded.error.empty(), "default settings created");
     loaded.settings.protectionEnabled = false;
     loaded.settings.launchAtLogin = true;
+    loaded.settings.uiLanguage = "en-US";
     check(bnp::saveSettings(root, loaded.settings), "settings saved");
     auto roundtrip = bnp::loadSettings(root);
     check(roundtrip.settings.launchAtLogin && !roundtrip.settings.protectionEnabled, "settings roundtrip");
+    expectEq(roundtrip.settings.uiLanguage, std::string("en-US"), "ui_language roundtrip");
+    expectEq(bnp::normalizeUiLanguagePreference("ZH-cn"), std::string("zh-CN"), "ui_language canonical zh-CN");
+    expectEq(bnp::normalizeUiLanguagePreference("unknown"), std::string("auto"), "ui_language unknown -> auto");
+    expectEq(bnp::resolveUiLanguage("en-US"), bnp::UiLanguage::EnUS, "explicit en-US resolution");
+    expectEq(bnp::resolveUiLanguage("zh-CN"), bnp::UiLanguage::ZhCN, "explicit zh-CN resolution");
     const nlohmann::json legacy{{"protection_enabled", true}, {"launch_at_login", false}};
     check(bnp::writeTextAtomic(root / "settings.json", legacy.dump()), "legacy settings fixture");
     auto migrated = bnp::loadSettings(root);
@@ -326,17 +335,47 @@ void testSettingsAndLogging() {
     check(std::filesystem::exists(root / "logs" / "bnet-patcher.1.log"), "logs rotate by size");
 }
 
+void testUiLocalization() {
+    expectEq(bnp::productDisplayName(bnp::ProductKind::Retail, "WoW"), std::string("魔兽世界"),
+        "JSON productDisplayName stays official zhCN");
+    expectEq(bnp::productKindName(bnp::ProductKind::Retail), std::string("正式"),
+        "JSON productKindName stays official zhCN");
+
+    bnp::setActiveUiLanguage(bnp::UiLanguage::EnUS);
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Retail, "WoW"), std::wstring(L"World of Warcraft"), "en Retail name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Classic, "WoWClassic"), std::wstring(L"World of Warcraft Classic"), "en Classic name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Era, "wow_classic_era"), std::wstring(L"Classic Era"), "en Era name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Anniversary, "wow_anniversary"), std::wstring(L"Burning Crusade Anniversary"), "en Anniversary name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Forever, "WoWF"), std::wstring(L"WoW: Forever"), "en Forever name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Titan, "WoWClassicTitan"), std::wstring(L"Titan Reforged Classic"), "en Titan name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::PTR, "WoWT"), std::wstring(L"PTR"), "en PTR name");
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Beta, "WoW Beta"), std::wstring(L"Beta"), "en Beta name");
+    expectEq(bnp::productKindNameUi(bnp::ProductKind::Retail), std::wstring(L"LIVE"), "en Retail kind");
+    expectEq(bnp::productKindNameUi(bnp::ProductKind::Titan), std::wstring(L"Classic"), "en Titan kind");
+    expectEq(bnp::productKindNameUi(bnp::ProductKind::Forever), std::wstring(L"Forever"), "en Forever kind");
+    expectEq(bnp::agentStatusLabel("attached"), std::wstring(L"Attached"), "en agent attached label");
+    expectEq(bnp::overallStatusLabel(bnp::OverallStatus::Green), std::wstring(L"Healthy"), "en overall green label");
+    expectEq(bnp::localizedErrorDisplay("unsupported_agent_hash"), std::wstring(L"Unsupported Agent version"), "en mapped error code");
+    expectEq(bnp::localizedErrorDisplay("brand_new_code_123"), std::wstring(L"brand_new_code_123"), "unknown error code passes through raw");
+    expectEq(bnp::trFormat(bnp::StrId::ProductSummaryProtected, { L"2", L"6" }), std::wstring(L"Protected 2 / 6"), "en placeholder format");
+
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
+    expectEq(bnp::productDisplayNameUi(bnp::ProductKind::Retail, "WoW"), std::wstring(L"魔兽世界"), "zh UI Retail name");
+    expectEq(bnp::localizedErrorDisplay("unsupported_agent_hash"), std::wstring(L"Agent 版本不受支持"), "zh mapped error code");
+    expectEq(bnp::trFormat(bnp::StrId::ProductSummaryProtected, { L"2", L"6" }), std::wstring(L"已保护 2 / 6"), "zh placeholder format");
+}
+
 void testNativeProtocolAndExports() {
     bnp::native::SharedBlock block{};
     block.abiVersion = bnp::native::ABI_VERSION;
     block.size = sizeof(block);
     block.productCount = 2;
-    equal(block.size, sizeof(bnp::native::SharedBlock), "native protocol size is stable");
+    expectEq(block.size, sizeof(bnp::native::SharedBlock), "native protocol size is stable");
     check(sizeof(block) < 128 * 1024, "native shared mapping remains bounded");
     check(offsetof(bnp::native::SharedBlock, readIndex) >
         offsetof(bnp::native::SharedBlock, products), "native queue follows product configuration");
-    equal(bnp::native::EVENT_CAPACITY, 64U, "native event queue capacity");
-    equal(sizeof(bnp::native::Locale), 20U, "native locale wire layout");
+    expectEq(bnp::native::EVENT_CAPACITY, 64U, "native event queue capacity");
+    expectEq(sizeof(bnp::native::Locale), 20U, "native locale wire layout");
     const auto kernel = std::filesystem::path(L"C:\\Windows\\SysWOW64\\kernel32.dll");
     const auto bytes = bnp::readFileBytes(kernel, 64 * 1024 * 1024);
     if (bytes) {
@@ -359,9 +398,9 @@ void testAgentAdapter(const std::filesystem::path& signatures, const std::filesy
         std::cerr << "Adapter error: " << result.error << '\n';
         return;
     }
-    equal(result.adapter->version, "2.42.2.9922", "known Agent version");
-    equal(result.adapter->functions.at("json_root"), 0x5a375U, "dynamic root RVA");
-    equal(result.adapter->appendRva, 0x5329fU, "relative append resolution");
+    expectEq(result.adapter->version, "2.42.2.9922", "known Agent version");
+    expectEq(result.adapter->functions.at("json_root"), 0x5a375U, "dynamic root RVA");
+    expectEq(result.adapter->appendRva, 0x5329fU, "relative append resolution");
     TemporaryDirectory temporary("adapter");
     auto originalPack = nlohmann::json::parse(bnp::readTextFile(signatures / "agent-9922.json").value());
     auto badStringPack = originalPack;
@@ -402,6 +441,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path agent = argc > 2 ? argv[2] : "";
     testBuildInfoAndRegions();
     testProductsAndPolicies();
+    testUiLocalization();
     testProtobufAndJson();
     testDiscovery();
     testSettingsAndLogging();

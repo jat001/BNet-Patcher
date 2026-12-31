@@ -1,6 +1,7 @@
 #include "controller.hpp"
 
 #include "agent.hpp"
+#include "i18n.hpp"
 #include "logger.hpp"
 #include "process.hpp"
 #include "utility.hpp"
@@ -104,7 +105,10 @@ bool Controller::requestAccountSwitch(const std::string& accountId) {
     {
         std::lock_guard snapLock(snapshotMutex_);
         snapshot_.accounts.busy = true;
-        snapshot_.accounts.statusText = "正在关闭并重启战网客户端…";
+        snapshot_.accounts.statusTextId = StrId::AccountStatusSwitching;
+        snapshot_.accounts.statusTextArg0.clear();
+        snapshot_.accounts.statusTextArg1.clear();
+        snapshot_.accounts.statusText = trUtf8(StrId::AccountStatusSwitching);
         snapshot_.accounts.lastResultKind.clear();
     }
     rescan_ = true; // Wakes the worker loop within one 25 ms sleep step.
@@ -132,11 +136,11 @@ AccountOpResult Controller::capturePrimaryAccount() {
 
 AccountOpResult Controller::deleteAccountSnapshot(const std::string& accountId) {
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
+        return makeAccountOpResult(false, "account_switch_busy", StrId::AccountMsgSwitchBusy);
     }
     std::lock_guard opLock(accountOpMutex_);
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
+        return makeAccountOpResult(false, "account_switch_busy", StrId::AccountMsgSwitchBusy);
     }
     const auto result = bnp::deleteAccountSnapshot(accountDeps_, accountId);
     auto fresh = queryAccountState(accountDeps_);
@@ -147,6 +151,9 @@ AccountOpResult Controller::deleteAccountSnapshot(const std::string& accountId) 
     {
         std::lock_guard snapLock(snapshotMutex_);
         fresh.busy = accountSwitchBusy_.load();
+        fresh.statusTextId = result.messageId;
+        fresh.statusTextArg0 = result.messageArg0;
+        fresh.statusTextArg1 = result.messageArg1;
         fresh.statusText = result.message;
         fresh.lastResultKind = result.ok ? "success"
             : (result.code == "snapshot_not_found" ? "warning" : "error");
@@ -163,11 +170,11 @@ BattleTagSuggestion Controller::suggestBattleTag(const std::string& loginName) {
 AccountOpResult Controller::runAccountCapture(const std::function<AccountOpResult()>& action,
     bool primaryOnly, const std::string& knownLogId) {
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
+        return makeAccountOpResult(false, "account_switch_busy", StrId::AccountMsgSwitchBusy);
     }
     std::lock_guard opLock(accountOpMutex_);
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
+        return makeAccountOpResult(false, "account_switch_busy", StrId::AccountMsgSwitchBusy);
     }
     const auto result = action();
     auto fresh = queryAccountState(accountDeps_);
@@ -179,6 +186,9 @@ AccountOpResult Controller::runAccountCapture(const std::function<AccountOpResul
     {
         std::lock_guard snapLock(snapshotMutex_);
         fresh.busy = accountSwitchBusy_.load();
+        fresh.statusTextId = result.messageId;
+        fresh.statusTextArg0 = result.messageArg0;
+        fresh.statusTextArg1 = result.messageArg1;
         fresh.statusText = result.message;
         fresh.lastResultKind = result.ok ? "success" : "error";
         fresh.lastResultTime = utcNow();
@@ -289,6 +299,9 @@ void Controller::run() {
             {
                 std::lock_guard snapLock(snapshotMutex_);
                 freshAccounts.busy = false;
+                freshAccounts.statusTextId = switchResult.messageId;
+                freshAccounts.statusTextArg0 = switchResult.messageArg0;
+                freshAccounts.statusTextArg1 = switchResult.messageArg1;
                 freshAccounts.statusText = switchResult.message;
                 freshAccounts.lastResultKind = switchResult.ok
                     ? (switchResult.code == "switched" ? "success" : "warning") : "error";
@@ -499,6 +512,9 @@ void Controller::run() {
                 // Preserve operation feedback text/results, but let idle hint track actual saved count
                 // (previously the hardcoded "尚未保存可切换账号" string persisted even with saved profiles).
                 if (!snapshot_.accounts.lastResultKind.empty() || !snapshot_.accounts.lastResultTime.empty()) {
+                    freshAccounts.statusTextId = snapshot_.accounts.statusTextId;
+                    freshAccounts.statusTextArg0 = snapshot_.accounts.statusTextArg0;
+                    freshAccounts.statusTextArg1 = snapshot_.accounts.statusTextArg1;
                     freshAccounts.statusText = snapshot_.accounts.statusText;
                     freshAccounts.lastResultKind = snapshot_.accounts.lastResultKind;
                     freshAccounts.lastResultTime = snapshot_.accounts.lastResultTime;

@@ -1,4 +1,10 @@
-﻿param([switch]$RequireLocalBaseline, [string]$AppDirectory = '', [string]$OutputDirectory = '')
+﻿param(
+    [switch]$RequireLocalBaseline,
+    [string]$AppDirectory = '',
+    [string]$OutputDirectory = '',
+    [ValidateSet('zh-CN', 'en-US')]
+    [string]$UiLanguage = 'zh-CN'
+)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -28,25 +34,33 @@ foreach ($required in @(
     if (-not (Test-Path (Join-Path $smoke $required))) { throw "Staged app directory is missing: $required" }
 }
 
-$settingsJson = @'
+$settingsJson = @"
 {
   "schema_version": 1,
   "protection_enabled": false,
   "launch_at_login": false,
   "scan_interval_ms": 500,
   "log_maximum_bytes": 1048576,
-  "log_retained_files": 3
+  "log_retained_files": 3,
+  "ui_language": "$UiLanguage"
 }
-'@
+"@
 [System.IO.File]::WriteAllText((Join-Path $smoke 'settings.json'), $settingsJson, [System.Text.UTF8Encoding]::new($false))
 
 function From-CodePoints([int[]]$codes) {
     return -join ($codes | ForEach-Object { [char]$_ })
 }
 
-$pausedPhrase = From-CodePoints @(0x4FDD, 0x62A4, 0x5DF2, 0x6682, 0x505C)
-$productHeaderText = From-CodePoints @(0x4EA7, 0x54C1)
-$localeWord = From-CodePoints @(0x8BED, 0x8A00)
+if ($UiLanguage -eq 'en-US') {
+    $pausedPhrase = 'Protection is paused'
+    $productHeaderText = 'Product'
+    $expectedLangSelected = 'English'
+} else {
+    $pausedPhrase = From-CodePoints @(0x4FDD, 0x62A4, 0x5DF2, 0x6682, 0x505C)
+    $productHeaderText = From-CodePoints @(0x4EA7, 0x54C1)
+    $expectedLangSelected = From-CodePoints @(0x7B80, 0x4F53, 0x4E2D, 0x6587)
+}
+$localeWordZh = From-CodePoints @(0x8BED, 0x8A00)
 
 Add-Type -TypeDefinition @'
 using System;
@@ -74,6 +88,7 @@ namespace BnpWinUiSmoke
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
         [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
         [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
         [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
@@ -106,6 +121,9 @@ namespace BnpWinUiSmoke
 }
 '@
 
+# Make Win32 SetWindowPos/GetWindowRect use physical pixels on the Per-Monitor V2 target window in both pwsh and powershell 5.1.
+[void][BnpWinUiSmoke.Native]::SetThreadDpiAwarenessContext([System.IntPtr]::new(-4))
+
 # UI Automation snapshot runs in a child PowerShell process. Default platform is pwsh when installed;
 # fall back to inbox Windows PowerShell (which also has UIAutomationClient and supports this script).
 # Uses AutomationIds and JSON-escaped strings so non-ASCII text round-trips losslessly.
@@ -113,6 +131,8 @@ $uiaScript = Join-Path $smoke 'uia-snapshot.ps1'
 $uiaCode = @'
 param([long]$Hwnd, [string]$OutFile)
 $ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class UiaDpi { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx); }'
+[void][UiaDpi]::SetThreadDpiAwarenessContext([System.IntPtr]::new(-4))
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
@@ -124,8 +144,16 @@ $rows = @()
 $buttons = @()
 $texts = @{}
 $textIds = @('AgentStatusText', 'LastRefreshText', 'FooterNoteText', 'OverallSummaryText', 'AccountFeedbackText')
+$languageSelected = ''
 foreach ($el in $all) {
     $aid = $el.Current.AutomationId
+    if ($aid -eq 'UiLanguageComboBox') {
+        try {
+            $sp = $el.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+            $selItems = $sp.Current.GetSelection()
+            if ($selItems.Count -gt 0) { $languageSelected = $selItems[0].Current.Name } else { $languageSelected = 'EMPTY' }
+        } catch { $languageSelected = 'ERROR' }
+    }
     if ($headerIds -contains $aid) {
         $r = $el.Current.BoundingRectangle
         $headers[$aid] = @{ x = [double]$r.X; right = [double]$r.Right; width = [double]$r.Width; name = $el.Current.Name }
@@ -145,6 +173,7 @@ $result = [ordered]@{
     Rows = @($rows | Sort-Object)
     Buttons = @($buttons)
     Texts = $texts
+    LanguageSelected = $languageSelected
 }
 $json = $result | ConvertTo-Json -Depth 5
 [System.IO.File]::WriteAllText($OutFile, $json, [System.Text.UTF8Encoding]::new($false))
@@ -177,6 +206,7 @@ function Assert-UiSnapshot($snap, [string]$tag, [int]$expectedProducts) {
     if ([string]::IsNullOrWhiteSpace($snap.Texts.LastRefreshText)) { throw "$tag LastRefreshText is empty." }
     if ($snap.Texts.FooterNoteText -notlike "*$pausedPhrase*") { throw "$tag paused footer note not visible." }
     if ([string]::IsNullOrWhiteSpace($snap.Texts.AccountFeedbackText)) { throw "$tag AccountFeedbackText is empty." }
+    if ($snap.LanguageSelected -ne $expectedLangSelected) { throw "$tag UiLanguageComboBox selection mismatch: '$($snap.LanguageSelected)'" }
 
     $buttonIds = @($snap.Buttons | ForEach-Object { $_.id } | Sort-Object)
     $expectedButtons = @('AccountCaptureButton', 'AccountDeleteButton', 'AccountSwitchButton', 'LogsButton', 'PauseButton', 'RescanButton', 'StartupButton') | Sort-Object
@@ -184,7 +214,9 @@ function Assert-UiSnapshot($snap, [string]$tag, [int]$expectedProducts) {
         throw "$tag unexpected button set: $($buttonIds -join ',')"
     }
     foreach ($button in $snap.Buttons) {
-        if ($button.name -like "*$localeWord*") { throw "$tag button exposes locale-management text: $($button.name)" }
+        if ($button.name -like "*$localeWordZh*" -or $button.name -like '*language*') {
+            throw "$tag button exposes locale-management text: $($button.name)"
+        }
     }
 
     if ($expectedProducts -gt 0 -and @($snap.Rows).Count -ne $expectedProducts) {
@@ -262,28 +294,30 @@ try {
     if (-not $visible) { throw 'Tray single-click callback did not open the WinUI window.' }
 
     # Resize to narrow width and inspect responsive columns via UIA.
-    [void][BnpWinUiSmoke.Native]::SetWindowPos($status, [IntPtr]::Zero, 80, 60, 960, 680, 0x0050)
+    # SetWindowPos/GetWindowRect use physical pixels on a per-monitor-aware window; convert to DIP for checks.
+    $dpiScale = [double]$windowDpi / 96.0
+    [void][BnpWinUiSmoke.Native]::SetWindowPos($status, [IntPtr]::Zero, 80, 60, [int][math]::Round(960 * $dpiScale), [int][math]::Round(680 * $dpiScale), 0x0050)
     Start-Sleep -Milliseconds 700
     $rNarrow = New-Object BnpWinUiSmoke.RECT
     [void][BnpWinUiSmoke.Native]::GetWindowRect($status, [ref]$rNarrow)
-    $narrowW = $rNarrow.Right - $rNarrow.Left
-    $narrowH = $rNarrow.Bottom - $rNarrow.Top
+    $narrowW = ($rNarrow.Right - $rNarrow.Left) / $dpiScale
+    $narrowH = ($rNarrow.Bottom - $rNarrow.Top) / $dpiScale
     if ([math]::Abs($narrowW - 960) -gt 4 -or [math]::Abs($narrowH - 680) -gt 4) {
-        throw "Window resize to 960x680 did not apply (actual ${narrowW}x${narrowH})."
+        throw "Window resize to 960x680 DIP did not apply (actual ${narrowW}x${narrowH} DIP)."
     }
     $expectedRows = $(if ($RequireLocalBaseline) { 6 } else { 0 })
     $snapNarrow = Get-UiSnapshot $status 'narrow'
     Assert-UiSnapshot $snapNarrow 'narrow' $expectedRows
 
     # Resize wider and verify columns scale proportionally with the window.
-    [void][BnpWinUiSmoke.Native]::SetWindowPos($status, [IntPtr]::Zero, 80, 60, 1360, 900, 0x0050)
+    [void][BnpWinUiSmoke.Native]::SetWindowPos($status, [IntPtr]::Zero, 80, 60, [int][math]::Round(1360 * $dpiScale), [int][math]::Round(900 * $dpiScale), 0x0050)
     Start-Sleep -Milliseconds 700
     $rWide = New-Object BnpWinUiSmoke.RECT
     [void][BnpWinUiSmoke.Native]::GetWindowRect($status, [ref]$rWide)
-    $wideW = $rWide.Right - $rWide.Left
-    $wideH = $rWide.Bottom - $rWide.Top
+    $wideW = ($rWide.Right - $rWide.Left) / $dpiScale
+    $wideH = ($rWide.Bottom - $rWide.Top) / $dpiScale
     if ([math]::Abs($wideW - 1360) -gt 4 -or [math]::Abs($wideH - 900) -gt 4) {
-        throw "Window resize to 1360x900 did not apply (actual ${wideW}x${wideH})."
+        throw "Window resize to 1360x900 DIP did not apply (actual ${wideW}x${wideH} DIP)."
     }
     $snapWide = Get-UiSnapshot $status 'wide'
     Assert-UiSnapshot $snapWide 'wide' $expectedRows
@@ -298,13 +332,13 @@ try {
     }
 
     # Minimum size clamp: cannot collapse to tiny dimensions.
-    [void][BnpWinUiSmoke.Native]::SetWindowPos($status, [IntPtr]::Zero, 80, 60, 300, 200, 0x0050)
+    [void][BnpWinUiSmoke.Native]::SetWindowPos($status, [IntPtr]::Zero, 80, 60, [int][math]::Round(300 * $dpiScale), [int][math]::Round(200 * $dpiScale), 0x0050)
     Start-Sleep -Milliseconds 400
     $rMin = New-Object BnpWinUiSmoke.RECT
     [void][BnpWinUiSmoke.Native]::GetWindowRect($status, [ref]$rMin)
-    $minW = $rMin.Right - $rMin.Left
-    $minH = $rMin.Bottom - $rMin.Top
-    if ($minW -lt 600 -or $minH -lt 400) { throw "Minimum size clamp failed (actual ${minW}x${minH})." }
+    $minW = ($rMin.Right - $rMin.Left) / $dpiScale
+    $minH = ($rMin.Bottom - $rMin.Top) / $dpiScale
+    if ($minW -lt 715 -or $minH -lt 555) { throw "Minimum size clamp failed (actual ${minW}x${minH} DIP)." }
 
     # Closing window hides it without quitting the process.
     [void][BnpWinUiSmoke.Native]::SendMessage($status, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
@@ -345,6 +379,7 @@ try {
 
     $resultObject = [PSCustomObject]@{
         UiFramework = 'WinUI 3 (shared Windows App SDK 1.8 Runtime)'
+        UiLanguage = $UiLanguage
         UiAutomationHost = (Split-Path -Leaf $powerShellHost)
         Paused = $true
         Products = $state.products.Count
@@ -367,7 +402,7 @@ try {
     }
     $resultJson = $resultObject | ConvertTo-Json -Depth 3
     [System.IO.File]::WriteAllText((Join-Path $smoke 'smoke-result.json'), $resultJson, [System.Text.UTF8Encoding]::new($false))
-    Write-Output "WinUI tray smoke passed: $($state.products.Count) products, resizable/DPI-aware, single instance, clean exit"
+    Write-Output "WinUI tray smoke passed (UI=$UiLanguage): $($state.products.Count) products, resizable/DPI-aware, single instance, clean exit"
 } finally {
     foreach ($item in @($second, $process)) {
         if ($item -and -not $item.HasExited) {

@@ -23,6 +23,9 @@ constexpr UINT ID_TRAY_PAUSE = 1005;
 constexpr UINT ID_TRAY_STARTUP = 1006;
 constexpr UINT ID_TRAY_EXIT = 1007;
 constexpr UINT ID_TRAY_ACCOUNT_CAPTURE = 1008;
+constexpr UINT ID_TRAY_LANG_AUTO = 1009;
+constexpr UINT ID_TRAY_LANG_ZHCN = 1010;
+constexpr UINT ID_TRAY_LANG_ENUS = 1011;
 constexpr UINT ID_TRAY_ACCOUNT_SWITCH_BASE = 2000;
 constexpr std::size_t MAX_TRAY_ACCOUNT_ITEMS = 128;
 
@@ -47,6 +50,8 @@ struct TrayCallbacks {
     std::function<void(const std::string& accountId)> switchAccount;
     std::function<void()> captureCurrentAccount;
     std::function<bool()> accountBusy;
+    std::function<std::string()> uiLanguagePreference;
+    std::function<void(const std::string&)> setUiLanguagePreference;
 };
 
 // Native Win32 tray icon and hidden message window. Runs on the WinUI UI thread so
@@ -78,6 +83,7 @@ private:
     HWND trayWindow_ = nullptr;
     std::vector<HICON> icons_;
     OverallStatus iconStatus_ = OverallStatus::Gray;
+    std::wstring lastTip_;
     bool iconInitialized_ = false;
     bool trayAdded_ = false;
     bool shutdownDone_ = false;

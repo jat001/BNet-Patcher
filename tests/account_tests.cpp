@@ -1092,9 +1092,44 @@ void testDeleteSavedAccount() {
     }
 }
 
+void testAccountMessageLocalization() {
+    const auto previous = bnp::activeUiLanguage();
+    Harness h("accounts_i18n_messages");
+    h.fakeTags.push_back({1001, "TagA#1111", "cn.actual.battlenet.com.cn"});
+
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
+    const auto capZh = bnp::captureAccountSnapshot(h.deps, h.idA, "主号");
+    check(capZh.ok && capZh.message.find("已保存") != std::string::npos, "zh capture message in zh-CN");
+
+    bnp::setActiveUiLanguage(bnp::UiLanguage::EnUS);
+    const auto idleEn = bnp::queryAccountState(h.deps);
+    check(idleEn.statusText.find("Saved accounts: 1") != std::string::npos,
+        "idle statusText formatted in en-US");
+    check(bnp::formatAccountMessage(capZh.messageId, capZh.messageArg0, capZh.messageArg1).find(L"Saved login credentials for") != std::wstring::npos,
+        "stored op result re-localizes to en-US");
+    check(bnp::formatAccountMessage(idleEn.statusTextId, idleEn.statusTextArg0, idleEn.statusTextArg1).find(L"Saved accounts: 1") != std::wstring::npos,
+        "idle status re-localizes to en-US");
+
+    const auto swEn = bnp::switchAccount(h.deps, h.idB);
+    check(!swEn.ok && swEn.code == "snapshot_missing", "unsaved target still fails closed");
+    (void)bnp::captureAccountSnapshot(h.deps, h.idB);
+    const auto toBEn = bnp::switchAccount(h.deps, h.idB);
+    check(toBEn.ok && toBEn.message.find("(CN)") != std::string::npos && toBEn.message.find("Switched to ") != std::string::npos,
+        "switch success message localized in en-US");
+
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
+    check(bnp::formatAccountMessage(toBEn.messageId, toBEn.messageArg0, toBEn.messageArg1).find(L"国服环境") != std::wstring::npos,
+        "switch environment label re-localizes back to zh-CN");
+    check(bnp::queryAccountState(h.deps).statusText.find("已保存 2 个可切换账号") != std::string::npos,
+        "idle statusText formatted in zh-CN");
+
+    bnp::setActiveUiLanguage(previous);
+}
+
 } // namespace
 
 int main() {
+    bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
     testPureHelpers();
     testOnlySavedListedAndUnmaskedLogin();
     testBattleTagReadingAndInference();
@@ -1103,6 +1138,7 @@ int main() {
     testBindingAndTamperResistance();
     testCrossRegionSwitching();
     testDeleteSavedAccount();
+    testAccountMessageLocalization();
     if (failures) std::cerr << failures << " account test(s) failed\n";
     else std::cout << "All account switching core tests passed\n";
     return failures ? 1 : 0;

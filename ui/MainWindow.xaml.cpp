@@ -2,6 +2,7 @@
 #include "MainWindow.xaml.h"
 
 #include "host_context.hpp"
+#include "i18n.hpp"
 #include "logger.hpp"
 #include "status_text.hpp"
 #include "utility.hpp"
@@ -142,15 +143,15 @@ namespace winrt::BNetPatcher::implementation
 
         std::wstring shortProductStatusLabel(std::string const& status)
         {
-            if (status == "skipped_global") return L"全球版跳过";
-            if (status == "read_only") return L"只读跳过";
-            if (status == "skipped_unknown") return L"身份未知";
-            if (status == "error") return L"错误";
-            if (status == "protected") return L"已保护";
-            if (status == "waiting") return L"等待读取";
-            if (status == "pending_agent") return L"等待 Agent";
-            if (status == "unprotected") return L"未保护";
-            if (status == "paused") return L"已暂停";
+            if (status == "skipped_global") return bnp::tr(bnp::StrId::ShortSkippedGlobal);
+            if (status == "read_only") return bnp::tr(bnp::StrId::ShortReadOnly);
+            if (status == "skipped_unknown") return bnp::tr(bnp::StrId::ShortSkippedUnknown);
+            if (status == "error") return bnp::tr(bnp::StrId::LabelError);
+            if (status == "protected") return bnp::tr(bnp::StrId::ProductStatusProtected);
+            if (status == "waiting") return bnp::tr(bnp::StrId::ShortWaiting);
+            if (status == "pending_agent") return bnp::tr(bnp::StrId::ProductStatusPendingAgent);
+            if (status == "unprotected") return bnp::tr(bnp::StrId::ProductStatusUnprotected);
+            if (status == "paused") return bnp::tr(bnp::StrId::ShortPaused);
             return bnp::productStatusLabel(status);
         }
 
@@ -242,7 +243,7 @@ namespace winrt::BNetPatcher::implementation
             label.Foreground(brush(tone.text));
             label.TextTrimming(TextTrimming::CharacterEllipsis);
             AutomationProperties::SetAutomationId(label, L"ProductCell_2");
-            setTooltip(label, L"区域：CN");
+            setTooltip(label, bnp::trFormat(bnp::StrId::RegionTooltip, { L"CN" }));
 
             chip.Child(label);
             host.Children().Append(chip);
@@ -293,7 +294,7 @@ namespace winrt::BNetPatcher::implementation
 
             pill.Child(inner);
             std::wstring tip = fullStatus;
-            if (!item.error.empty()) tip += L"\n" + bnp::widen(item.error);
+            if (!item.error.empty()) tip += L"\n" + bnp::localizedErrorDisplay(item.error);
             setTooltip(pill, tip);
 
             host.SizeChanged([pill](auto&&, auto&& args) {
@@ -307,8 +308,14 @@ namespace winrt::BNetPatcher::implementation
         std::wstring accountListLabel(bnp::AccountItemStatus const& item)
         {
             std::wstring text = bnp::widen(bnp::accountDisplayLabel(item));
-            if (item.isPrimary) text += L"（当前）";
+            if (item.isPrimary) text += bnp::tr(bnp::StrId::AccountCurrentSuffix);
             return text;
+        }
+
+        std::wstring accountResultText(bnp::AccountOpResult const& result)
+        {
+            if (result.messageId == bnp::StrId::None) return bnp::widen(result.message);
+            return bnp::formatAccountMessage(result.messageId, result.messageArg0, result.messageArg1);
         }
 
         std::string trimText(std::string_view value)
@@ -322,9 +329,9 @@ namespace winrt::BNetPatcher::implementation
         std::wstring formatLastRefresh(std::string const& raw, std::wstring& tooltip)
         {
             tooltip.clear();
-            if (raw.empty()) return L"暂无";
+            if (raw.empty()) return bnp::tr(bnp::StrId::LabelNone);
 
-            tooltip = L"UTC 时间：" + bnp::widen(raw);
+            tooltip = bnp::trFormat(bnp::StrId::LastRefreshTooltipUtc, { bnp::widen(raw) });
             int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
             if (sscanf_s(raw.c_str(), "%d-%d-%dT%d:%d:%dZ",
                 &year, &month, &day, &hour, &minute, &second) == 6 &&
@@ -363,6 +370,7 @@ namespace winrt::BNetPatcher::implementation
     {
         InitializeComponent();
         Title(L"BNet-Patcher");
+        applyStaticTexts();
 
         ProductRows().SizeChanged([this](auto&&, auto&&) {
             try { if (!exitingUi_) syncHeaderWidth(); } catch (...) {}
@@ -420,6 +428,23 @@ namespace winrt::BNetPatcher::implementation
             } catch (const winrt::hresult_error& e) { logUiException("capture_click", e.code().value); }
             catch (...) { logUiException("capture_click_unknown", -2); }
         });
+        UiLanguageComboBox().SelectionChanged([this](auto&&, auto&&) {
+            try {
+                if (updatingUiLanguageCombo_ || !session_ || exitingUi_) return;
+                const int index = UiLanguageComboBox().SelectedIndex();
+                const std::string pref = index == 1 ? "zh-CN" : (index == 2 ? "en-US" : "auto");
+                if (index < 0 || index > 2) return;
+                const bool changed = pref != session_->uiLanguagePreference();
+                session_->setUiLanguagePreference(pref);
+                applyStaticTexts();
+                if (changed) {
+                    lastRenderSignature_.clear();
+                    lastAccountListSignature_.clear();
+                    renderSnapshotSafe("ui_language_changed");
+                }
+            } catch (const winrt::hresult_error& e) { logUiException("ui_language_changed", e.code().value); }
+            catch (...) { logUiException("ui_language_changed_unknown", -2); }
+        });
 
         Activated([this](auto&&, auto&&) {
             try {
@@ -455,7 +480,8 @@ namespace winrt::BNetPatcher::implementation
         hwnd_ = windowHandle(selfWindow);
         if (!hwnd_)
         {
-            MessageBoxW(nullptr, L"无法获取 WinUI 窗口句柄。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
+            const auto msg = bnp::tr(bnp::StrId::MsgNoWindowHandle);
+            MessageBoxW(nullptr, msg.c_str(), L"BNet-Patcher", MB_OK | MB_ICONERROR);
             winrt::Microsoft::UI::Xaml::Application::Current().Exit();
             return;
         }
@@ -512,13 +538,15 @@ namespace winrt::BNetPatcher::implementation
         std::string error;
         if (!session_->start(error))
         {
-            MessageBoxW(hwnd_, bnp::widen("托盘初始化失败：" + error).c_str(), L"BNet-Patcher", MB_OK | MB_ICONERROR);
+            const auto msg = bnp::trFormat(bnp::StrId::MsgTrayInitFailed, { bnp::widen(error) });
+            MessageBoxW(hwnd_, msg.c_str(), L"BNet-Patcher", MB_OK | MB_ICONERROR);
             session_.reset();
             winrt::Microsoft::UI::Xaml::Application::Current().Exit();
             PostQuitMessage(0);
             return;
         }
 
+        applyStaticTexts();
         renderSnapshotSafe("init_render");
 
         timer_ = winrt::Microsoft::UI::Xaml::DispatcherTimer();
@@ -544,7 +572,8 @@ namespace winrt::BNetPatcher::implementation
                 {
                     const std::wstring err = pendingCaptureError_;
                     pendingCaptureError_.clear();
-                    session_->showModalBox(hwnd_, err.c_str(), L"BNet-Patcher - 保存当前账号",
+                    const auto title = bnp::tr(bnp::StrId::TitleCaptureAccount);
+                    session_->showModalBox(hwnd_, err.c_str(), title.c_str(),
                         MB_OK | MB_ICONWARNING);
                     return;
                 }
@@ -610,6 +639,72 @@ namespace winrt::BNetPatcher::implementation
         renderSnapshotSafe("show_window");
     }
 
+    void MainWindow::applyStaticTexts()
+    {
+        using namespace bnp;
+        AgentStatusHeader().Text(tr(StrId::HeaderAgentStatus));
+        AgentVersionHeader().Text(tr(StrId::HeaderAgentVersion));
+        LastRefreshHeader().Text(tr(StrId::HeaderLastRefresh));
+
+        RescanButtonLabel().Text(tr(StrId::ButtonRescan));
+        AutomationProperties::SetName(RescanButton(), tr(StrId::ButtonRescan));
+        LogsButtonLabel().Text(tr(StrId::ButtonOpenLogs));
+        AutomationProperties::SetName(LogsButton(), tr(StrId::ButtonOpenLogs));
+
+        AccountCardTitleText().Text(tr(StrId::AccountCardTitle));
+        AutomationProperties::SetName(AccountComboBox(), tr(StrId::AccountSwitchAutomation));
+        AutomationProperties::SetName(AccountSwitchButton(), tr(StrId::AccountSwitchAutomation));
+        AccountDeleteButtonLabel().Text(tr(StrId::AccountDeleteButton));
+        AutomationProperties::SetName(AccountDeleteButton(), tr(StrId::AccountDeleteButton));
+        ToolTipService::SetToolTip(AccountDeleteButton(),
+            winrt::box_value(winrt::hstring(tr(StrId::AccountDeleteTooltip))));
+        AccountCaptureButtonLabel().Text(tr(StrId::AccountCaptureButton));
+        AutomationProperties::SetName(AccountCaptureButton(), tr(StrId::AccountCaptureAutomation));
+
+        ProductSectionTitleText().Text(tr(StrId::ProductSectionTitle));
+        HeaderProductText().Text(tr(StrId::HeaderProduct));
+        HeaderKindText().Text(tr(StrId::HeaderKind));
+        HeaderRegionText().Text(tr(StrId::HeaderRegion));
+        HeaderVersionText().Text(tr(StrId::HeaderVersion));
+        HeaderStatusText().Text(tr(StrId::HeaderStatus));
+        HeaderErrorText().Text(tr(StrId::LabelError));
+        EmptyProductsText().Text(tr(StrId::EmptyProducts));
+
+        ToolTipService::SetToolTip(UiLanguageComboBox(),
+            winrt::box_value(winrt::hstring(tr(StrId::LanguageSelectorAutomation))));
+        AutomationProperties::SetName(UiLanguageComboBox(), tr(StrId::LanguageSelectorAutomation));
+        syncUiLanguageCombo();
+    }
+
+    void MainWindow::syncUiLanguageCombo()
+    {
+        using namespace bnp;
+        const std::string pref = session_ ? session_->uiLanguagePreference() : std::string("auto");
+        const int targetIndex = pref == "zh-CN" ? 1 : (pref == "en-US" ? 2 : 0);
+        updatingUiLanguageCombo_ = true;
+        try
+        {
+            auto items = UiLanguageComboBox().Items();
+            if (items.Size() != 3)
+            {
+                items.Clear();
+                items.Append(winrt::box_value(winrt::hstring(tr(StrId::LanguageAutoLabel))));
+                items.Append(winrt::box_value(winrt::hstring(L"简体中文")));
+                items.Append(winrt::box_value(winrt::hstring(L"English")));
+            }
+            else
+            {
+                items.SetAt(0, winrt::box_value(winrt::hstring(tr(StrId::LanguageAutoLabel))));
+            }
+            if (UiLanguageComboBox().SelectedIndex() != targetIndex)
+            {
+                UiLanguageComboBox().SelectedIndex(targetIndex);
+            }
+        }
+        catch (...) { updatingUiLanguageCombo_ = false; throw; }
+        updatingUiLanguageCombo_ = false;
+    }
+
     void MainWindow::syncHeaderWidth()
     {
         if (ProductRows() && ColumnHeaderGrid())
@@ -672,7 +767,8 @@ namespace winrt::BNetPatcher::implementation
         const bool dark = RootGrid().ActualTheme() == ElementTheme::Dark;
 
         std::wostringstream sig;
-        sig << bnp::widen(snap.agentStatus) << L'|' << bnp::widen(snap.agentVersion) << L'|' << static_cast<int>(snap.overall)
+        sig << static_cast<int>(bnp::activeUiLanguage()) << L'|'
+            << bnp::widen(snap.agentStatus) << L'|' << bnp::widen(snap.agentVersion) << L'|' << static_cast<int>(snap.overall)
             << L'|' << bnp::widen(snap.lastRefresh) << L'|' << bnp::widen(snap.error) << L'|' << snap.paused
             << L'|' << snap.agentPid << L'|' << session_->launchAtLogin() << L'|' << bnp::widen(session_->startupError());
         for (const auto& item : snap.products)
@@ -702,31 +798,31 @@ namespace winrt::BNetPatcher::implementation
         {
         case bnp::OverallStatus::Green:
             overallTone = ToneKind::Green;
-            overallTitle = L"保护正常";
-            subtitle = L"目标中国客户端均已保护。";
+            overallTitle = bnp::tr(bnp::StrId::HeroGreenTitle);
+            subtitle = bnp::tr(bnp::StrId::HeroGreenSubtitle);
             break;
         case bnp::OverallStatus::Yellow:
             overallTone = ToneKind::Amber;
-            overallTitle = L"等待或警告";
+            overallTitle = bnp::tr(bnp::StrId::HeroYellowTitle);
             if (snap.agentStatus == "not_running")
-                subtitle = L"未检测到 Agent，启动战网后自动接管。";
+                subtitle = bnp::tr(bnp::StrId::HeroYellowNotRunning);
             else if (snap.agentStatus == "attaching")
-                subtitle = L"正在接管 Agent…";
+                subtitle = bnp::tr(bnp::StrId::HeroYellowAttaching);
             else
-                subtitle = L"部分产品等待状态读取或刷新。";
+                subtitle = bnp::tr(bnp::StrId::HeroYellowDefault);
             break;
         case bnp::OverallStatus::Red:
             overallTone = ToneKind::Red;
-            overallTitle = L"未保护或错误";
+            overallTitle = bnp::tr(bnp::StrId::HeroRedTitle);
             if (snap.agentStatus == "unsupported")
-                subtitle = L"当前 Agent 版本不受支持。";
+                subtitle = bnp::tr(bnp::StrId::HeroRedUnsupported);
             else
-                subtitle = L"部分目标产品未受保护。";
+                subtitle = bnp::tr(bnp::StrId::HeroRedDefault);
             break;
         case bnp::OverallStatus::Gray:
             overallTone = ToneKind::Gray;
-            overallTitle = L"保护已暂停";
-            subtitle = L"客户端当前使用官方语言配置。";
+            overallTitle = bnp::tr(bnp::StrId::HeroGrayTitle);
+            subtitle = bnp::tr(bnp::StrId::HeroGraySubtitle);
             break;
         }
 
@@ -745,7 +841,7 @@ namespace winrt::BNetPatcher::implementation
         OverallSummaryText().Text(overallTitle);
         OverallSubtitleText().Text(subtitle);
 
-        const std::wstring agentLine = L"Agent：" + bnp::agentStatusLabel(snap.agentStatus);
+        const std::wstring agentLine = bnp::trFormat(bnp::StrId::AgentLine, { bnp::agentStatusLabel(snap.agentStatus) });
         AgentStatusText().Text(agentLine);
         AgentStatusDot().Fill(brush(toneFor(agentToneKind(snap.agentStatus), dark).dot));
         const std::wstring agentVersion = snap.agentVersion.empty() ? L"—" : bnp::widen(snap.agentVersion);
@@ -761,12 +857,12 @@ namespace winrt::BNetPatcher::implementation
         std::wstring fullError;
         if (!snap.error.empty() && snap.error != "protection_paused_warning")
         {
-            fullError = bnp::widen(snap.error);
+            fullError = bnp::localizedErrorDisplay(snap.error);
             errorText = fullError.substr(0, 160);
         }
         if (!session_->startupError().empty())
         {
-            const std::wstring startupFull = L"开机启动设置失败：" + bnp::widen(session_->startupError());
+            const std::wstring startupFull = bnp::tr(bnp::StrId::StartupErrorPrefix) + bnp::widen(session_->startupError());
             if (!fullError.empty()) fullError += L"\n";
             fullError += startupFull;
             if (!errorText.empty()) errorText += L"\n";
@@ -789,18 +885,18 @@ namespace winrt::BNetPatcher::implementation
             setTooltip(ErrorBanner(), fullError);
         }
 
-        const std::wstring pauseLabel = snap.paused ? L"恢复保护" : L"暂停保护";
+        const std::wstring pauseLabel = bnp::tr(snap.paused ? bnp::StrId::ButtonResume : bnp::StrId::ButtonPause);
         PauseButtonLabel().Text(pauseLabel);
         PauseIconPause().Visibility(snap.paused ? Visibility::Collapsed : Visibility::Visible);
         PauseIconPlay().Visibility(snap.paused ? Visibility::Visible : Visibility::Collapsed);
         AutomationProperties::SetName(PauseButton(), winrt::hstring(pauseLabel));
 
-        const std::wstring startupLabel = session_->launchAtLogin() ? L"登录启动：开启" : L"登录启动：关闭";
+        const std::wstring startupLabel = bnp::tr(session_->launchAtLogin() ? bnp::StrId::ButtonStartupOn : bnp::StrId::ButtonStartupOff);
         StartupButtonLabel().Text(startupLabel);
         AutomationProperties::SetName(StartupButton(), winrt::hstring(startupLabel));
 
         FooterNoteText().Visibility(snap.paused ? Visibility::Visible : Visibility::Collapsed);
-        if (snap.paused) FooterNoteText().Text(L"保护已暂停，战网更新可能恢复官方语言限制。");
+        if (snap.paused) FooterNoteText().Text(bnp::tr(bnp::StrId::FooterPaused));
 
         auto rows = ProductRows().Children();
         std::size_t protectedCount = 0;
@@ -850,17 +946,18 @@ namespace winrt::BNetPatcher::implementation
                 });
 
                 AutomationProperties::SetAutomationId(row, winrt::hstring(L"ProductRow_") + bnp::widen(item.product.uid));
-                AutomationProperties::SetName(row, bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product)));
+                const std::wstring rowName = bnp::productDisplayNameUi(item.product.kind, item.product.product);
+                AutomationProperties::SetName(row, rowName);
 
                 Grid rowGrid;
                 rowGrid.ColumnSpacing(10);
                 setStarColumns(rowGrid);
 
-                const std::wstring displayName = bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product));
-                const std::wstring kindName = bnp::widen(bnp::productKindName(item.product.kind));
+                const std::wstring displayName = rowName;
+                const std::wstring kindName = bnp::productKindNameUi(item.product.kind);
                 const std::wstring regionText = bnp::widen(bnp::regionName(item.product.region));
                 const std::wstring version = bnp::widen(item.product.version);
-                const std::wstring error = bnp::widen(item.error);
+                const std::wstring error = bnp::localizedErrorDisplay(item.error);
 
                 FrameworkElement cells[]{
                     makeTextCell(displayName, displayName, 0, 13.0, true, dark),
@@ -896,8 +993,8 @@ namespace winrt::BNetPatcher::implementation
                     const auto rowGrid = row.Child().as<Grid>();
                     const auto ch = rowGrid.Children();
 
-                    ch.GetAt(0).as<TextBlock>().Text(bnp::widen(bnp::productDisplayName(item.product.kind, item.product.product)));
-                    ch.GetAt(1).as<TextBlock>().Text(bnp::widen(bnp::productKindName(item.product.kind)));
+                    ch.GetAt(0).as<TextBlock>().Text(bnp::productDisplayNameUi(item.product.kind, item.product.product));
+                    ch.GetAt(1).as<TextBlock>().Text(bnp::productKindNameUi(item.product.kind));
 
                     const std::wstring regionText = bnp::widen(bnp::regionName(item.product.region));
                     auto regionCell = ch.GetAt(2);
@@ -944,10 +1041,10 @@ namespace winrt::BNetPatcher::implementation
                     pill.Background(brush(tone.background));
                     pill.BorderBrush(brush(tone.border));
                     std::wstring tip = fullStatus;
-                    if (!item.error.empty()) tip += L"\n" + bnp::widen(item.error);
+                    if (!item.error.empty()) tip += L"\n" + bnp::localizedErrorDisplay(item.error);
                     setTooltip(pill, tip);
 
-                    const std::wstring error = bnp::widen(item.error);
+                    const std::wstring error = bnp::localizedErrorDisplay(item.error);
                     const auto errCell = ch.GetAt(5).as<TextBlock>();
                     errCell.Text(error.empty() ? L"—" : error.substr(0, 120));
                     errCell.Foreground(brush(!error.empty()
@@ -966,17 +1063,17 @@ namespace winrt::BNetPatcher::implementation
 
         if (total == 0)
         {
-            ProductSummaryText().Text(L"共 0 个");
+            ProductSummaryText().Text(bnp::trFormat(bnp::StrId::ProductSummaryTotal, { L"0" }));
             EmptyProductsText().Visibility(Visibility::Visible);
         }
         else
         {
             ProductSummaryText().Text(protectedCount > 0
-                ? L"已保护 " + std::to_wstring(protectedCount) + L" / " + std::to_wstring(total)
-                : L"共 " + std::to_wstring(total) + L" 个");
+                ? bnp::trFormat(bnp::StrId::ProductSummaryProtected, { std::to_wstring(protectedCount), std::to_wstring(total) })
+                : bnp::trFormat(bnp::StrId::ProductSummaryTotal, { std::to_wstring(total) }));
             EmptyProductsText().Visibility(Visibility::Collapsed);
         }
-        AutomationProperties::SetName(ProductRows(), std::to_wstring(total) + L" 个产品");
+        AutomationProperties::SetName(ProductRows(), bnp::trFormat(bnp::StrId::ProductRowsAutomationName, { std::to_wstring(total) }));
         syncHeaderWidth();
         renderAccountCard(snap, dark);
     }
@@ -1018,12 +1115,14 @@ namespace winrt::BNetPatcher::implementation
         }
 
         std::wostringstream listSig;
+        listSig << static_cast<int>(bnp::activeUiLanguage()) << L'|';
         for (const auto& item : acc.accounts)
         {
             listSig << bnp::widen(item.id) << L',' << bnp::widen(item.login) << L',' << bnp::widen(item.alias)
                 << bnp::widen(item.battleTag) << bnp::widen(item.region) << item.isPrimary << L';';
         }
-        AccountComboBox().PlaceholderText(acc.accounts.empty() ? L"尚未保存可切换账号" : L"选择账号");
+        AccountComboBox().PlaceholderText(bnp::tr(acc.accounts.empty()
+            ? bnp::StrId::AccountPlaceholderEmpty : bnp::StrId::AccountPlaceholderSelect));
         // Never clear/rebuild a ComboBox's items while its dropdown popup is open; defer to next tick after close.
         if (listSig.str() != lastAccountListSignature_ && !AccountComboBox().IsDropDownOpen())
         {
@@ -1083,29 +1182,36 @@ namespace winrt::BNetPatcher::implementation
 
         if (!acc.primaryLogin.empty())
         {
-            std::wstring primaryText = L"战网当前：" + bnp::widen(acc.primaryLogin);
-            if (!acc.primaryBattleTag.empty()) primaryText += L"（" + bnp::widen(acc.primaryBattleTag) + L"）";
+            std::wstring primaryText = bnp::trFormat(bnp::StrId::AccountPrimaryLine, { bnp::widen(acc.primaryLogin) });
+            if (!acc.primaryBattleTag.empty())
+            {
+                const bool zh = bnp::activeUiLanguage() == bnp::UiLanguage::ZhCN;
+                primaryText += (zh ? L"（" : L" (") + bnp::widen(acc.primaryBattleTag) + (zh ? L"）" : L")");
+            }
             AccountPrimaryText().Text(primaryText);
             setTooltip(AccountPrimaryText(), primaryText);
         }
         else
         {
-            AccountPrimaryText().Text(L"战网当前：未检测到");
-            setTooltip(AccountPrimaryText(), L"战网当前：未检测到");
+            AccountPrimaryText().Text(bnp::tr(bnp::StrId::AccountPrimaryNone));
+            setTooltip(AccountPrimaryText(), bnp::tr(bnp::StrId::AccountPrimaryNone));
         }
 
         AccountSwitchButton().IsEnabled(!acc.busy && selectedItem && selectedItem->hasSnapshot);
         AccountDeleteButton().IsEnabled(!acc.busy && selectedItem != nullptr);
         AccountCaptureButton().IsEnabled(!acc.busy);
-        AccountSwitchButtonLabel().Text(acc.busy ? L"切换中…" : L"切换账号");
+        AccountSwitchButtonLabel().Text(bnp::tr(acc.busy ? bnp::StrId::AccountSwitchBusy : bnp::StrId::AccountSwitchButton));
 
-        AccountFeedbackText().Text(bnp::widen(acc.statusText));
+        const std::wstring feedback = acc.statusTextId == bnp::StrId::None
+            ? bnp::widen(acc.statusText)
+            : bnp::formatAccountMessage(acc.statusTextId, acc.statusTextArg0, acc.statusTextArg1);
+        AccountFeedbackText().Text(feedback);
         Color feedbackColor = dark ? Color{ 200, 255, 255, 255 } : Color{ 158, 0, 0, 0 };
         if (acc.lastResultKind == "error") feedbackColor = toneFor(ToneKind::Red, dark).text;
         else if (acc.lastResultKind == "warning") feedbackColor = toneFor(ToneKind::Amber, dark).text;
         else if (acc.lastResultKind == "success") feedbackColor = toneFor(ToneKind::Green, dark).text;
         AccountFeedbackText().Foreground(brush(feedbackColor));
-        setTooltip(AccountFeedbackText(), bnp::widen(acc.statusText));
+        setTooltip(AccountFeedbackText(), feedback);
     }
 
     void MainWindow::confirmSwitchSelectedAccount()
@@ -1115,20 +1221,22 @@ namespace winrt::BNetPatcher::implementation
         const auto accounts = session_->snapshot().accounts.accounts;
         const auto it = std::find_if(accounts.begin(), accounts.end(),
             [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
+        const std::wstring title = bnp::tr(bnp::StrId::TitleSwitchAccount);
         if (it == accounts.end())
         {
-            session_->showModalBox(hwnd_, L"请先选择要切换的账号。", L"BNet-Patcher - 切换账号", MB_OK | MB_ICONINFORMATION);
+            session_->showModalBox(hwnd_, bnp::tr(bnp::StrId::MsgSelectSwitchFirst).c_str(),
+                title.c_str(), MB_OK | MB_ICONINFORMATION);
             return;
         }
         if (!it->hasSnapshot)
         {
-            session_->showModalBox(hwnd_, L"该账号尚未保存凭据，请先在战网登录并保存当前账号。",
-                L"BNet-Patcher - 切换账号", MB_OK | MB_ICONINFORMATION);
+            session_->showModalBox(hwnd_, bnp::tr(bnp::StrId::MsgNoAccountCredential).c_str(),
+                title.c_str(), MB_OK | MB_ICONINFORMATION);
             return;
         }
         const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
-        const std::wstring prompt = L"确定切换到账号 " + label + L" ？\n将关闭并重启战网客户端。";
-        if (session_->showModalBox(hwnd_, prompt.c_str(), L"BNet-Patcher - 切换战网账号",
+        const std::wstring prompt = bnp::trFormat(bnp::StrId::PromptSwitchAccount, { label });
+        if (session_->showModalBox(hwnd_, prompt.c_str(), title.c_str(),
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
         session_->requestAccountSwitch(id);
         lastRenderSignature_.clear();
@@ -1143,16 +1251,16 @@ namespace winrt::BNetPatcher::implementation
         const auto accounts = session_->snapshot().accounts.accounts;
         const auto it = std::find_if(accounts.begin(), accounts.end(),
             [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
+        const std::wstring title = bnp::tr(bnp::StrId::TitleDeleteAccount);
         if (it == accounts.end())
         {
-            session_->showModalBox(hwnd_, L"请先选择要删除的已保存账号。",
-                L"BNet-Patcher - 删除已保存账号", MB_OK | MB_ICONINFORMATION);
+            session_->showModalBox(hwnd_, bnp::tr(bnp::StrId::MsgSelectDeleteFirst).c_str(),
+                title.c_str(), MB_OK | MB_ICONINFORMATION);
             return;
         }
         const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
-        const std::wstring prompt = L"确定删除已保存凭据：\n" + label +
-            L"\n\n仅删除本工具保存的快照，不影响战网当前登录。";
-        if (session_->showModalBox(hwnd_, prompt.c_str(), L"BNet-Patcher - 删除已保存账号",
+        const std::wstring prompt = bnp::trFormat(bnp::StrId::PromptDeleteConfirm, { label });
+        if (session_->showModalBox(hwnd_, prompt.c_str(), title.c_str(),
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         if (!session_ || session_->exiting() || exitingUi_) return;
         const auto result = session_->deleteAccountSnapshot(id);
@@ -1162,8 +1270,8 @@ namespace winrt::BNetPatcher::implementation
         // Modal confirmation loop has already unwound (modalLoopDepth_ == 0) before showing any failure prompt.
         if (!result.ok && result.code != "snapshot_not_found" && session_ && !session_->exiting() && !exitingUi_)
         {
-            session_->showModalBox(hwnd_, bnp::widen(result.message).c_str(),
-                L"BNet-Patcher - 删除已保存账号", MB_OK | MB_ICONWARNING);
+            const std::wstring text = accountResultText(result);
+            session_->showModalBox(hwnd_, text.c_str(), title.c_str(), MB_OK | MB_ICONWARNING);
         }
     }
 
@@ -1192,9 +1300,9 @@ namespace winrt::BNetPatcher::implementation
         for (const auto& item : savedAccounts) addCandidate(item.login);
 
         ContentDialog dialog;
-        dialog.Title(winrt::box_value(L"保存当前账号"));
-        dialog.PrimaryButtonText(L"保存凭据");
-        dialog.CloseButtonText(L"取消");
+        dialog.Title(winrt::box_value(winrt::hstring(bnp::tr(bnp::StrId::CaptureDialogTitle))));
+        dialog.PrimaryButtonText(bnp::tr(bnp::StrId::CaptureDialogPrimary));
+        dialog.CloseButtonText(bnp::tr(bnp::StrId::CaptureDialogClose));
         dialog.DefaultButton(ContentDialogButton::Primary);
         try
         {
@@ -1209,12 +1317,12 @@ namespace winrt::BNetPatcher::implementation
         content.MinWidth(420);
 
         TextBlock info;
-        info.Text(L"确认当前战网已登录的邮箱与 BattleTag，保存不会关闭战网。");
+        info.Text(bnp::tr(bnp::StrId::CaptureInfo));
         info.TextWrapping(TextWrapping::Wrap);
         info.FontSize(12);
 
         TextBlock emailLabel;
-        emailLabel.Text(L"邮箱（可选择或输入）：");
+        emailLabel.Text(bnp::tr(bnp::StrId::CaptureEmailLabel));
         emailLabel.FontSize(12);
 
         winrt::Microsoft::UI::Xaml::Controls::ComboBox accountPicker;
@@ -1230,7 +1338,7 @@ namespace winrt::BNetPatcher::implementation
         }
 
         TextBlock tagLabel;
-        tagLabel.Text(L"BattleTag：");
+        tagLabel.Text(bnp::tr(bnp::StrId::CaptureTagLabel));
         tagLabel.FontSize(12);
         tagLabel.TextWrapping(TextWrapping::Wrap);
 
@@ -1283,12 +1391,12 @@ namespace winrt::BNetPatcher::implementation
                 const std::string tag = trimText(bnp::narrow(winrt::hstring(tagText)));
                 if (!overrideRegion.empty())
                 {
-                    tagHint.Text(L"参考区域：" + overrideRegion);
+                    tagHint.Text(bnp::trFormat(bnp::StrId::CaptureRefRegion, { overrideRegion }));
                     return;
                 }
                 if (tag.empty())
                 {
-                    tagHint.Text(L"可留空，或选择本机缓存的 BattleTag");
+                    tagHint.Text(bnp::tr(bnp::StrId::CaptureTagHintEmpty));
                     return;
                 }
                 std::vector<std::string> regions;
@@ -1302,16 +1410,17 @@ namespace winrt::BNetPatcher::implementation
                 }
                 if (regions.empty())
                 {
-                    tagHint.Text(L"未匹配到本机缓存 BattleTag");
+                    tagHint.Text(bnp::tr(bnp::StrId::CaptureTagHintUnmatched));
                     return;
                 }
-                std::wstring text = L"匹配区域：";
+                std::wstring joined;
+                const std::wstring sep = bnp::activeUiLanguage() == bnp::UiLanguage::ZhCN ? L"、" : L", ";
                 for (std::size_t i = 0; i < regions.size(); ++i)
                 {
-                    if (i) text += L"、";
-                    text += bnp::widen(regions[i]);
+                    if (i) joined += sep;
+                    joined += bnp::widen(regions[i]);
                 }
-                tagHint.Text(text);
+                tagHint.Text(bnp::trFormat(bnp::StrId::CaptureMatchedRegions, { joined }));
             }
             catch (...) {}
         };
@@ -1344,8 +1453,8 @@ namespace winrt::BNetPatcher::implementation
         };
 
         TextBox aliasBox;
-        aliasBox.Header(winrt::box_value(L"备注（可选）"));
-        aliasBox.PlaceholderText(L"如：主号、小号");
+        aliasBox.Header(winrt::box_value(winrt::hstring(bnp::tr(bnp::StrId::CaptureAliasHeader))));
+        aliasBox.PlaceholderText(bnp::tr(bnp::StrId::CaptureAliasPlaceholder));
         aliasBox.MaxLength(32);
         const auto weakAliasBox = winrt::make_weak(aliasBox);
 
@@ -1492,7 +1601,7 @@ namespace winrt::BNetPatcher::implementation
                 // Never show a Win32 modal MessageBox inside PrimaryButtonClick while ContentDialog is closing.
                 // Timer tick displays it once dialog is fully closed and no modal loop is active.
                 if (!result.ok) {
-                    pendingCaptureError_ = bnp::widen(result.message);
+                    pendingCaptureError_ = accountResultText(result);
                 }
             }
             catch (const winrt::hresult_error& e)

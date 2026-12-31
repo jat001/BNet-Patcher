@@ -1,5 +1,6 @@
 #include "settings.hpp"
 
+#include "i18n.hpp"
 #include "utility.hpp"
 
 #include <Windows.h>
@@ -27,6 +28,7 @@ bool saveSettings(const std::filesystem::path& executableDirectory, const Settin
         {"scan_interval_ms", settings.scanIntervalMs},
         {"log_maximum_bytes", settings.logMaximumBytes},
         {"log_retained_files", settings.logRetainedFiles},
+        {"ui_language", normalizeUiLanguagePreference(settings.uiLanguage)},
         {"product_database_override", ""},
         {"configuration_cache_override", ""},
     };
@@ -77,6 +79,7 @@ SettingsResult loadSettings(const std::filesystem::path& executableDirectory) {
         settings.scanIntervalMs = json.value("scan_interval_ms", 2000U);
         settings.logMaximumBytes = json.value("log_maximum_bytes", 1024U * 1024U);
         settings.logRetainedFiles = json.value("log_retained_files", 3U);
+        settings.uiLanguage = normalizeUiLanguagePreference(json.value("ui_language", std::string("auto")));
         if (settings.scanIntervalMs < 50 || settings.scanIntervalMs > 60000 ||
             settings.logMaximumBytes < 16384 || settings.logMaximumBytes > 64U * 1024U * 1024U ||
             settings.logRetainedFiles == 0 || settings.logRetainedFiles > 20) {
