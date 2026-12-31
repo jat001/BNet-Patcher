@@ -229,6 +229,8 @@ enum class StrId {
     ErrRuntimePrologueMismatch,
     ErrHookDetachFailed,
     ErrHookDrainTimeout,
+    AccountEnvLabelCn,
+    AccountEnvLabelIntl,
     Count,
 };
 

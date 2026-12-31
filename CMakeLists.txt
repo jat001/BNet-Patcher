@@ -64,6 +64,8 @@ ExternalProject_Add(native_payload
 add_library(bnp_core
     src/utility.cpp
     src/i18n.cpp
+    src/i18n_zh_cn.cpp
+    src/i18n_en_us.cpp
     src/product.cpp
     src/adapter.cpp
     src/settings.cpp
@@ -284,7 +286,8 @@ if(BUILD_TESTING)
     set(BNP_CTEST_NAMES bnp_unit_tests bnp_account_tests bnp_native_injection bnp_native_policy)
     if(BNP_BUILD_APP)
         add_executable(bnp_bootstrap_tests
-            tests/bootstrap_tests.cpp src/bootstrap.cpp src/i18n.cpp src/utility.cpp
+            tests/bootstrap_tests.cpp src/bootstrap.cpp
+            src/i18n.cpp src/i18n_zh_cn.cpp src/i18n_en_us.cpp src/utility.cpp
         )
         target_include_directories(bnp_bootstrap_tests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src" ${BNP_WASDK_BOOTSTRAP_INCLUDE}

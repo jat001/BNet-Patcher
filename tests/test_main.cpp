@@ -336,6 +336,25 @@ void testSettingsAndLogging() {
 }
 
 void testUiLocalization() {
+    // Every declared StrId (except None) must have non-empty text in both per-language tables,
+    // and en-US must not accidentally contain Chinese ideographs.
+    const auto priorLanguage = bnp::activeUiLanguage();
+    for (int i = 1; i < static_cast<int>(bnp::StrId::Count); ++i) {
+        const auto id = static_cast<bnp::StrId>(i);
+        bnp::setActiveUiLanguage(bnp::UiLanguage::ZhCN);
+        const auto zh = bnp::trView(id);
+        check(!zh.empty(), "zh-CN table entry non-empty for every StrId");
+        bnp::setActiveUiLanguage(bnp::UiLanguage::EnUS);
+        const auto en = bnp::trView(id);
+        check(!en.empty(), "en-US table entry non-empty for every StrId");
+        bool hasCjk = false;
+        for (const wchar_t ch : en) {
+            if (ch >= 0x4E00 && ch <= 0x9FFF) { hasCjk = true; break; }
+        }
+        check(!hasCjk, "en-US table entry contains no Chinese ideographs");
+    }
+    bnp::setActiveUiLanguage(priorLanguage);
+
     expectEq(bnp::productDisplayName(bnp::ProductKind::Retail, "WoW"), std::string("魔兽世界"),
         "JSON productDisplayName stays official zhCN");
     expectEq(bnp::productKindName(bnp::ProductKind::Retail), std::string("正式"),

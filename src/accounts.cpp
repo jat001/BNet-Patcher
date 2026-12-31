@@ -1117,11 +1117,8 @@ std::wstring formatAccountMessage(StrId id, const std::string& arg0, const std::
     if (id == StrId::AccountMsgSwitchLaunchFailed || id == StrId::AccountMsgSwitchedCookieWarning ||
         id == StrId::AccountMsgSwitched) {
         // arg1 carries the raw region code so the environment label also re-localizes on language switch.
-        if (activeUiLanguage() == UiLanguage::ZhCN) {
-            w1 = arg1 == "CN" ? L"国服环境" : (L"国际服 " + widen(arg1) + L" 环境");
-        } else {
-            w1 = widen(arg1);
-        }
+        w1 = arg1 == "CN" ? tr(StrId::AccountEnvLabelCn)
+            : trFormat(StrId::AccountEnvLabelIntl, {widen(arg1)});
     }
     return trFormat(id, {w0, w1});
 }
