@@ -108,7 +108,7 @@
                     Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
                 <StackPanel Grid.Column="4" Spacing="5">
-                    <TextBlock Text="最近成功配置刷新" FontSize="12"
+                    <TextBlock Text="最近刷新" FontSize="12"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock x:Name="LastRefreshText" Text="暂无" FontSize="13" FontWeight="Medium"
                         TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -208,7 +208,7 @@
 
                     <Button x:Name="AccountDeleteButton" MinHeight="32" Padding="12,4"
                         VerticalAlignment="Center"
-                        ToolTipService.ToolTip="删除下拉框选中的已保存凭据快照（仅删本工具本地快照文件，不退出战网登录，不改动注册表令牌与战网配置）"
+                        ToolTipService.ToolTip="删除选中的已保存账号"
                         AutomationProperties.AutomationId="AccountDeleteButton" AutomationProperties.Name="删除所选已保存账号">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Path Width="14" Height="14" Stretch="Uniform"
@@ -234,7 +234,7 @@
 
                 <TextBlock x:Name="AccountFeedbackText" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" FontSize="12" TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。"
+                    Text="尚未保存可切换账号"
                     AutomationProperties.AutomationId="AccountFeedbackText" />
             </Grid>
         </Border>
@@ -286,7 +286,7 @@
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Status" />
-                        <TextBlock Grid.Column="5" Text="简短错误" FontSize="12" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="5" Text="错误" FontSize="12" FontWeight="SemiBold"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                             AutomationProperties.AutomationId="Header_Error" />
@@ -304,7 +304,7 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360"
                         TextAlignment="Center" TextWrapping="Wrap" FontSize="13"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="暂未识别到 WoW 产品。启动战网客户端后，可点击“重新扫描”。"
+                        Text="暂未识别到 WoW 产品"
                         AutomationProperties.AutomationId="EmptyProductsText" />
                 </Grid>
             </Grid>

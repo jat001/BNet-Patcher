@@ -247,33 +247,33 @@ function Get-PackageClosure {
 function Get-DependencyDefinitions {
     return , @(
         [pscustomobject]@{
-            Key = 'msvc'; Label = 'MSVC x64 C++ 编译工具（cl.exe/link.exe/vcvars64.bat）'
-            MissingDetail = '未找到完整 x64 MSVC 编译器（vcvars64.bat / cl.exe / link.exe）'
+            Key = 'msvc'; Label = 'MSVC x64 C++ 编译工具'
+            MissingDetail = '未找到 vcvars64.bat / cl.exe / link.exe'
             CandidateIds = @('Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
         },
         [pscustomobject]@{
-            Key = 'cmake'; Label = 'CMake 与 Ninja 构建工具'
-            MissingDetail = '未找到可用的 CMake 或 Ninja（实例 CMake/Ninja 目录及系统 PATH 均未齐备）'
+            Key = 'cmake'; Label = 'CMake 与 Ninja'
+            MissingDetail = '未找到 CMake 或 Ninja'
             CandidateIds = @('Microsoft.VisualStudio.Component.VC.CMake.Project')
         },
         [pscustomobject]@{
-            Key = 'winsdk'; Label = 'Windows 11 SDK（头文件、x64 库与 UAP 元数据）'
-            MissingDetail = '未找到同时具备 Include/Lib(x64)/UnionMetadata/References 的完整 Windows SDK'
+            Key = 'winsdk'; Label = 'Windows SDK（含 UAP 元数据）'
+            MissingDetail = '缺少 SDK 头文件、x64 库或 UAP 元数据'
             CandidateIds = @('Microsoft.VisualStudio.Component.Windows11SDK.28000')
         },
         [pscustomobject]@{
-            Key = 'msbuild'; Label = 'MSBuild.exe 构建引擎'
-            MissingDetail = '实例目录下缺少 MSBuild\Current\Bin\MSBuild.exe'
+            Key = 'msbuild'; Label = 'MSBuild'
+            MissingDetail = '未找到 MSBuild.exe'
             CandidateIds = @('Microsoft.Component.MSBuild')
         },
         [pscustomobject]@{
-            Key = 'nuget'; Label = 'NuGet Restore targets（PackageReference 还原）'
-            MissingDetail = '未找到 MSBuild 可用的 NuGet.targets（VS 或 Build Tools 布局位置均无）'
+            Key = 'nuget'; Label = 'NuGet targets'
+            MissingDetail = '未找到 NuGet.targets'
             CandidateIds = @('Microsoft.VisualStudio.Component.NuGet.BuildTools')
         },
         [pscustomobject]@{
-            Key = 'xaml'; Label = '微软官方 C++ XAML targets（WindowsXaml targets 与 UWP Windows Store x64 平台 props）'
-            MissingDetail = '缺少官方 WindowsXaml C++ targets 或 Application Type Windows Store x64 平台 props'
+            Key = 'xaml'; Label = '官方 C++ XAML targets'
+            MissingDetail = '缺少 WindowsXaml targets 或 UWP x64 props'
             CandidateIds = @('Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging')
         }
     )
@@ -344,10 +344,10 @@ function Test-InstanceDependencies {
     $xamlMissingDetail = ''
     if (-not $xamlOk) {
         $missingParts = New-Object 'System.Collections.Generic.List[string]'
-        if ($xamlTargets.Count -eq 0) { $missingParts.Add("WindowsXaml targets ($InstPath\MSBuild\Microsoft\WindowsXaml\v*\Microsoft.Windows.UI.Xaml.CPP.Targets)") }
-        if ($uwpDefaultProps.Count -eq 0) { $missingParts.Add("UWP Default.props ($InstPath\MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Default.props)") }
-        if ($uwpX64Props.Count -eq 0) { $missingParts.Add("UWP x64 Platform.props ($InstPath\MSBuild\Microsoft\VC\v*\Application Type\Windows Store\10.0\Platforms\x64\Platform.props)") }
-        $xamlMissingDetail = '缺少: ' + ($missingParts -join '；')
+        if ($xamlTargets.Count -eq 0) { $missingParts.Add('WindowsXaml targets') }
+        if ($uwpDefaultProps.Count -eq 0) { $missingParts.Add('UWP Default.props') }
+        if ($uwpX64Props.Count -eq 0) { $missingParts.Add('UWP x64 Platform.props') }
+        $xamlMissingDetail = '缺少 ' + ($missingParts -join '、')
     }
 
     $satMap = @{

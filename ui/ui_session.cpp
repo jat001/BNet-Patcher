@@ -123,13 +123,13 @@ void UiSession::togglePause() {
     if (!controller_ || exiting_ || modalLoopDepth_ > 0) return;
     const bool pause = !controller_->paused();
     if (pause && showModalBox(messageOwner(),
-        L"暂停保护后，后续战网更新可能重新应用官方语言限制。\n是否继续？", L"BNet-Patcher",
+        L"暂停保护后，战网更新可能恢复官方语言限制。\n确定暂停？", L"BNet-Patcher",
         MB_YESNO | MB_ICONWARNING) != IDYES) {
         return;
     }
     settings_.protectionEnabled = !pause;
     if (!saveSettings(directory_, settings_)) {
-        showModalBox(messageOwner(), L"设置文件无法写入，保护状态未更改。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
+        showModalBox(messageOwner(), L"设置保存失败，保护状态未更改。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
         return;
     }
     controller_->setPaused(pause);
@@ -141,7 +141,7 @@ void UiSession::toggleStartup() {
     std::string error;
     if (!applyLaunchAtLogin(enabled, executablePath_, error)) {
         startupError_ = error;
-        showModalBox(messageOwner(), L"无法更新登录 Windows 后启动设置。程序不会请求管理员权限。",
+        showModalBox(messageOwner(), L"开机启动设置失败。",
             L"BNet-Patcher", MB_OK | MB_ICONERROR);
         return;
     }
@@ -150,7 +150,7 @@ void UiSession::toggleStartup() {
     if (!saveSettings(directory_, settings_)) {
         applyLaunchAtLogin(!enabled, executablePath_, error);
         settings_.launchAtLogin = !enabled;
-        showModalBox(messageOwner(), L"设置文件无法写入，开机启动设置已回滚。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
+        showModalBox(messageOwner(), L"设置保存失败，开机启动设置已回滚。", L"BNet-Patcher", MB_OK | MB_ICONERROR);
     }
 }
 
@@ -174,7 +174,7 @@ AccountOpResult UiSession::captureAccountByLogin(const std::string& loginName, c
 
 AccountOpResult UiSession::deleteAccountSnapshot(const std::string& accountId) {
     if (!controller_ || exiting_ || modalLoopDepth_ > 0) {
-        return {false, "controller_unavailable", "控制器未运行或正显示确认窗口，请稍后重试。"};
+        return {false, "controller_unavailable", "控制器未运行或正忙，请稍后重试。"};
     }
     return controller_->deleteAccountSnapshot(accountId);
 }
@@ -209,13 +209,12 @@ void UiSession::switchAccountFromTray(const std::string& accountId) {
         break;
     }
     if (!canSwitch) {
-        showModalBox(messageOwner(), L"该账号尚未保存凭据快照，请先在战网登录该账号并点击“保存当前账号”。",
-            L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
+        showModalBox(messageOwner(), L"该账号尚未保存凭据，请先在战网登录并保存当前账号。",
+            L"BNet-Patcher - 切换账号", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    const std::wstring prompt = L"确定切换到战网账号：" + widen(label) + L" ？\n\n"
-        L"将关闭并重启战网客户端（不读取密码；有游戏运行时会自动拒绝切换）。是否继续？";
-    if (showModalBox(messageOwner(), prompt.c_str(), L"BNet-Patcher - 切换战网账号",
+    const std::wstring prompt = L"确定切换到账号 " + widen(label) + L" ？\n将关闭并重启战网客户端。";
+    if (showModalBox(messageOwner(), prompt.c_str(), L"BNet-Patcher - 切换账号",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;
     }
@@ -227,21 +226,21 @@ void UiSession::capturePrimaryFromTray() {
     const auto accountsState = controller_->snapshot().accounts;
     const std::string primaryLogin = accountsState.primaryLogin;
     if (primaryLogin.empty()) {
-        showModalBox(messageOwner(), L"未找到战网当前默认账号。请先在战网登录账号并勾选记住账号，然后重试。",
-            L"BNet-Patcher - 保存当前登录账号", MB_OK | MB_ICONINFORMATION);
+        showModalBox(messageOwner(), L"未找到战网当前登录账号，请先登录并记住账号。",
+            L"BNet-Patcher - 保存当前账号", MB_OK | MB_ICONINFORMATION);
         return;
     }
-    std::wstring prompt = L"即将把当前战网已保存的登录凭据保存到以下账号名下：\n" + widen(primaryLogin);
+    std::wstring prompt = L"确定保存当前战网账号凭据？\n账号：" + widen(primaryLogin);
     if (!accountsState.primaryBattleTag.empty()) {
-        prompt += L"\n推断 BattleTag：" + widen(accountsState.primaryBattleTag) + L"（请以战网实际昵称核对）";
+        prompt += L"\nBattleTag：" + widen(accountsState.primaryBattleTag);
     }
-    prompt += L"\n\n请确认当前战网已登录该账号并勾选了“保持登录”。程序不读取密码，也不会关闭战网。是否继续？";
-    if (showModalBox(messageOwner(), prompt.c_str(), L"BNet-Patcher - 保存当前登录账号",
+    prompt += L"\n\n请确认已登录该账号并勾选“保持登录”。";
+    if (showModalBox(messageOwner(), prompt.c_str(), L"BNet-Patcher - 保存当前账号",
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) {
         return;
     }
     const auto result = controller_->capturePrimaryAccount();
-    showModalBox(messageOwner(), widen(result.message).c_str(), L"BNet-Patcher - 保存当前登录账号",
+    showModalBox(messageOwner(), widen(result.message).c_str(), L"BNet-Patcher - 保存当前账号",
         result.ok ? (MB_OK | MB_ICONINFORMATION) : (MB_OK | MB_ICONWARNING));
 }
 

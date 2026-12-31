@@ -46,7 +46,7 @@ struct AccountSnapshotState {
     std::string primaryBattleTag;
     std::string primaryRegion;
     bool busy = false;
-    std::string statusText = "尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。";
+    std::string statusText = "尚未保存可切换账号，请登录战网后保存当前账号。";
     std::string lastResultKind;
     std::string lastResultTime;
 };

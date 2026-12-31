@@ -544,7 +544,7 @@ namespace winrt::BNetPatcher::implementation
                 {
                     const std::wstring err = pendingCaptureError_;
                     pendingCaptureError_.clear();
-                    session_->showModalBox(hwnd_, err.c_str(), L"BNet-Patcher - 保存当前登录账号",
+                    session_->showModalBox(hwnd_, err.c_str(), L"BNet-Patcher - 保存当前账号",
                         MB_OK | MB_ICONWARNING);
                     return;
                 }
@@ -703,30 +703,30 @@ namespace winrt::BNetPatcher::implementation
         case bnp::OverallStatus::Green:
             overallTone = ToneKind::Green;
             overallTitle = L"保护正常";
-            subtitle = L"所有目标中国客户端均已保护，语言安装与选择请在战网中进行。";
+            subtitle = L"目标中国客户端均已保护。";
             break;
         case bnp::OverallStatus::Yellow:
             overallTone = ToneKind::Amber;
             overallTitle = L"等待或警告";
             if (snap.agentStatus == "not_running")
-                subtitle = L"未检测到运行中的 Battle.net Agent，启动战网后将自动接管。";
+                subtitle = L"未检测到 Agent，启动战网后自动接管。";
             else if (snap.agentStatus == "attaching")
-                subtitle = L"正在接管 Battle.net Agent，请稍候。";
+                subtitle = L"正在接管 Agent…";
             else
-                subtitle = L"部分目标产品正在等待状态读取或刷新，程序会自动处理。";
+                subtitle = L"部分产品等待状态读取或刷新。";
             break;
         case bnp::OverallStatus::Red:
             overallTone = ToneKind::Red;
             overallTitle = L"未保护或错误";
             if (snap.agentStatus == "unsupported")
-                subtitle = L"当前 Agent 版本不受支持，程序不会修改其配置。";
+                subtitle = L"当前 Agent 版本不受支持。";
             else
-                subtitle = L"部分目标客户端当前未受保护，请查看下方产品状态或错误详情。";
+                subtitle = L"部分目标产品未受保护。";
             break;
         case bnp::OverallStatus::Gray:
             overallTone = ToneKind::Gray;
             overallTitle = L"保护已暂停";
-            subtitle = L"自动保护已暂停，目标客户端暂按官方语言配置运行。";
+            subtitle = L"客户端当前使用官方语言配置。";
             break;
         }
 
@@ -770,7 +770,7 @@ namespace winrt::BNetPatcher::implementation
             if (!fullError.empty()) fullError += L"\n";
             fullError += startupFull;
             if (!errorText.empty()) errorText += L"\n";
-            errorText += L"开机启动设置失败，请查看日志或重试。";
+            errorText += startupFull;
         }
         if (errorText.empty())
         {
@@ -799,9 +799,8 @@ namespace winrt::BNetPatcher::implementation
         StartupButtonLabel().Text(startupLabel);
         AutomationProperties::SetName(StartupButton(), winrt::hstring(startupLabel));
 
-        FooterNoteText().Text(snap.paused
-            ? L"保护已暂停：后续战网更新可能重新应用官方语言限制。可通过右键托盘菜单或上方按钮恢复。"
-            : L"语言安装、移除及文本/语音选择由战网管理。全球版和 PTR/Beta 不会被修改。");
+        FooterNoteText().Visibility(snap.paused ? Visibility::Visible : Visibility::Collapsed);
+        if (snap.paused) FooterNoteText().Text(L"保护已暂停，战网更新可能恢复官方语言限制。");
 
         auto rows = ProductRows().Children();
         std::size_t protectedCount = 0;
@@ -967,14 +966,14 @@ namespace winrt::BNetPatcher::implementation
 
         if (total == 0)
         {
-            ProductSummaryText().Text(L"0 个产品");
+            ProductSummaryText().Text(L"共 0 个");
             EmptyProductsText().Visibility(Visibility::Visible);
         }
         else
         {
             ProductSummaryText().Text(protectedCount > 0
-                ? L"已保护 " + std::to_wstring(protectedCount) + L" / 共 " + std::to_wstring(total) + L" 个产品"
-                : L"共 " + std::to_wstring(total) + L" 个产品");
+                ? L"已保护 " + std::to_wstring(protectedCount) + L" / " + std::to_wstring(total)
+                : L"共 " + std::to_wstring(total) + L" 个");
             EmptyProductsText().Visibility(Visibility::Collapsed);
         }
         AutomationProperties::SetName(ProductRows(), std::to_wstring(total) + L" 个产品");
@@ -1024,7 +1023,7 @@ namespace winrt::BNetPatcher::implementation
             listSig << bnp::widen(item.id) << L',' << bnp::widen(item.login) << L',' << bnp::widen(item.alias)
                 << bnp::widen(item.battleTag) << bnp::widen(item.region) << item.isPrimary << L';';
         }
-        AccountComboBox().PlaceholderText(acc.accounts.empty() ? L"尚未保存可切换账号" : L"选择已保存的账号进行切换");
+        AccountComboBox().PlaceholderText(acc.accounts.empty() ? L"尚未保存可切换账号" : L"选择账号");
         // Never clear/rebuild a ComboBox's items while its dropdown popup is open; defer to next tick after close.
         if (listSig.str() != lastAccountListSignature_ && !AccountComboBox().IsDropDownOpen())
         {
@@ -1087,13 +1086,12 @@ namespace winrt::BNetPatcher::implementation
             std::wstring primaryText = L"战网当前：" + bnp::widen(acc.primaryLogin);
             if (!acc.primaryBattleTag.empty()) primaryText += L"（" + bnp::widen(acc.primaryBattleTag) + L"）";
             AccountPrimaryText().Text(primaryText);
-            setTooltip(AccountPrimaryText(), primaryText +
-                L"\n（来自战网配置文件的当前默认登录邮箱，仅作只读参考，不代表已保存凭据。下方列表只显示已保存的账号。）");
+            setTooltip(AccountPrimaryText(), primaryText);
         }
         else
         {
             AccountPrimaryText().Text(L"战网当前：未检测到");
-            setTooltip(AccountPrimaryText(), L"未在战网配置中检测到已记住的登录邮箱。");
+            setTooltip(AccountPrimaryText(), L"战网当前：未检测到");
         }
 
         AccountSwitchButton().IsEnabled(!acc.busy && selectedItem && selectedItem->hasSnapshot);
@@ -1119,18 +1117,17 @@ namespace winrt::BNetPatcher::implementation
             [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
         if (it == accounts.end())
         {
-            session_->showModalBox(hwnd_, L"请先选择要切换的战网账号。", L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
+            session_->showModalBox(hwnd_, L"请先选择要切换的账号。", L"BNet-Patcher - 切换账号", MB_OK | MB_ICONINFORMATION);
             return;
         }
         if (!it->hasSnapshot)
         {
-            session_->showModalBox(hwnd_, L"该账号尚未收录凭据。请先在战网登录该账号并勾选“保持登录”，再点击“保存当前账号”。",
-                L"BNet-Patcher - 切换战网账号", MB_OK | MB_ICONINFORMATION);
+            session_->showModalBox(hwnd_, L"该账号尚未保存凭据，请先在战网登录并保存当前账号。",
+                L"BNet-Patcher - 切换账号", MB_OK | MB_ICONINFORMATION);
             return;
         }
         const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
-        const std::wstring prompt = L"确定切换到战网账号：" + label + L" ？\n\n"
-            L"将关闭并重启战网客户端并登录所选账号（不读取密码；有游戏运行时会自动拒绝切换）。\n是否继续？";
+        const std::wstring prompt = L"确定切换到账号 " + label + L" ？\n将关闭并重启战网客户端。";
         if (session_->showModalBox(hwnd_, prompt.c_str(), L"BNet-Patcher - 切换战网账号",
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
         session_->requestAccountSwitch(id);
@@ -1148,15 +1145,13 @@ namespace winrt::BNetPatcher::implementation
             [&id](const bnp::AccountItemStatus& item) { return item.id == id; });
         if (it == accounts.end())
         {
-            session_->showModalBox(hwnd_, L"请先在下拉框中选择要删除的已保存账号。",
+            session_->showModalBox(hwnd_, L"请先选择要删除的已保存账号。",
                 L"BNet-Patcher - 删除已保存账号", MB_OK | MB_ICONINFORMATION);
             return;
         }
         const std::wstring label = bnp::widen(bnp::accountDisplayLabel(*it));
-        const std::wstring prompt = L"确定删除已保存账号的凭据快照：\n" + label + L"\n\n"
-            L"只会删除本程序保存的本地凭据快照（state\\accounts 下对应快照文件和索引记录），删除后不再出现在切换列表中，之后切换其他账号时也不会被自动重新收录。\n"
-            L"不会退出战网当前登录，不会读取、修改或删除注册表中的战网令牌，也不会修改 Battle.net.config。\n\n"
-            L"删除后若需再次免密切换到该账号，需在战网正常登录并重新点击“保存当前账号”。是否继续？";
+        const std::wstring prompt = L"确定删除已保存凭据：\n" + label +
+            L"\n\n仅删除本工具保存的快照，不影响战网当前登录。";
         if (session_->showModalBox(hwnd_, prompt.c_str(), L"BNet-Patcher - 删除已保存账号",
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
         if (!session_ || session_->exiting() || exitingUi_) return;
@@ -1197,7 +1192,7 @@ namespace winrt::BNetPatcher::implementation
         for (const auto& item : savedAccounts) addCandidate(item.login);
 
         ContentDialog dialog;
-        dialog.Title(winrt::box_value(L"保存当前登录账号凭据"));
+        dialog.Title(winrt::box_value(L"保存当前账号"));
         dialog.PrimaryButtonText(L"保存凭据");
         dialog.CloseButtonText(L"取消");
         dialog.DefaultButton(ContentDialogButton::Primary);
@@ -1214,12 +1209,12 @@ namespace winrt::BNetPatcher::implementation
         content.MinWidth(420);
 
         TextBlock info;
-        info.Text(L"确认当前战网已登录的邮箱与 BattleTag。点击“保存凭据”后才会加入可切换列表；程序只保存战网本地加密登录凭据槽位（不解密、不读取密码），不会关闭战网。");
+        info.Text(L"确认当前战网已登录的邮箱与 BattleTag，保存不会关闭战网。");
         info.TextWrapping(TextWrapping::Wrap);
         info.FontSize(12);
 
         TextBlock emailLabel;
-        emailLabel.Text(L"归属邮箱（可选战网已记住的邮箱，或直接输入完整邮箱）：");
+        emailLabel.Text(L"邮箱（可选择或输入）：");
         emailLabel.FontSize(12);
 
         winrt::Microsoft::UI::Xaml::Controls::ComboBox accountPicker;
@@ -1235,7 +1230,7 @@ namespace winrt::BNetPatcher::implementation
         }
 
         TextBlock tagLabel;
-        tagLabel.Text(L"BattleTag（请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：");
+        tagLabel.Text(L"BattleTag：");
         tagLabel.FontSize(12);
         tagLabel.TextWrapping(TextWrapping::Wrap);
 
@@ -1288,12 +1283,12 @@ namespace winrt::BNetPatcher::implementation
                 const std::string tag = trimText(bnp::narrow(winrt::hstring(tagText)));
                 if (!overrideRegion.empty())
                 {
-                    tagHint.Text(L"推断参考区域：" + overrideRegion + L"（昵称请以战网左上角显示为准）");
+                    tagHint.Text(L"参考区域：" + overrideRegion);
                     return;
                 }
                 if (tag.empty())
                 {
-                    tagHint.Text(L"BattleTag 可留空，或从下拉选择本机战网缓存中的昵称。");
+                    tagHint.Text(L"可留空，或选择本机缓存的 BattleTag");
                     return;
                 }
                 std::vector<std::string> regions;
@@ -1307,10 +1302,10 @@ namespace winrt::BNetPatcher::implementation
                 }
                 if (regions.empty())
                 {
-                    tagHint.Text(L"未匹配到本机缓存昵称（将按你填写的文字保存标签）。");
+                    tagHint.Text(L"未匹配到本机缓存 BattleTag");
                     return;
                 }
-                std::wstring text = L"本机缓存匹配区域：";
+                std::wstring text = L"匹配区域：";
                 for (std::size_t i = 0; i < regions.size(); ++i)
                 {
                     if (i) text += L"、";
@@ -1350,7 +1345,7 @@ namespace winrt::BNetPatcher::implementation
 
         TextBox aliasBox;
         aliasBox.Header(winrt::box_value(L"备注（可选）"));
-        aliasBox.PlaceholderText(L"如：主号、小号（仅保存在本机）");
+        aliasBox.PlaceholderText(L"如：主号、小号");
         aliasBox.MaxLength(32);
         const auto weakAliasBox = winrt::make_weak(aliasBox);
 

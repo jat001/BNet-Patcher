@@ -278,7 +278,7 @@ void TrayApp::showMenu() {
         }
         AppendMenuW(accountMenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(accountMenu, MF_STRING | (accountBusyNow ? MF_GRAYED : 0),
-            ID_TRAY_ACCOUNT_CAPTURE, L"保存当前登录账号…");
+            ID_TRAY_ACCOUNT_CAPTURE, L"保存当前账号…");
         if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(accountMenu), L"切换战网账号")) {
             DestroyMenu(accountMenu);
         }

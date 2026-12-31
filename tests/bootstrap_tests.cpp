@@ -65,9 +65,9 @@ int main() {
     check(g_fake.options == MddBootstrapInitializeOptions_None,
         "bootstrap options are strictly None (no ShowUI, DebugBreak, FailFast or package-identity noop)");
     check(containsAll(missing.errorMessage, {
-        L"Windows App SDK 1.8", L"Microsoft.WindowsAppRuntime.1.8", L"不会自动下载",
-        L"不会请求管理员权限", L"UAC", L"--scan", L"0x", L"8000.616.304.0",
-    }), "missing runtime message names dependency, manual install and no UAC/no auto install policy");
+        L"Windows App SDK 1.8", L"Microsoft.WindowsAppRuntime.1.8", L"请手动安装",
+        L"--scan", L"0x", L"8000.616.304.0",
+    }), "missing runtime message concisely names dependency and manual install requirement");
 
     // 2. Generic failure HRESULT (e.g. E_FAIL) also fails closed with message.
     g_fake = {};
@@ -100,7 +100,7 @@ int main() {
     const auto realMiss = bnp::initializeAppRuntime(&MddBootstrapInitialize2, false, impossible);
     check(!realMiss.initialized && FAILED(realMiss.hr) && !realMiss.errorMessage.empty() &&
         realMiss.errorMessage.find(bnp::formatHresult(realMiss.hr)) != std::wstring::npos &&
-        containsAll(realMiss.errorMessage, { L"不会自动下载", L"UAC" }),
+        containsAll(realMiss.errorMessage, { L"请手动安装", L"Windows App SDK 1.8" }),
         "real Bootstrapper failure for unavailable version fails closed with formatted message");
     std::printf("real_missing_version_hr=0x%08X\n", static_cast<unsigned int>(realMiss.hr));
 

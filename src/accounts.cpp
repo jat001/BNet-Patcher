@@ -682,11 +682,11 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     const auto canonical = canonicalAccountLogin(loginName);
     if (id.empty() || canonical.empty() || bytes.empty() || bytes.size() > MAX_TOKEN_BYTES ||
         !isUpperHex8(valueName)) {
-        return {false, "invalid_snapshot_input", "账号或凭据槽位参数无效，未写入快照。"};
+        return {false, "invalid_snapshot_input", "账号或凭据参数无效，未保存。"};
     }
     std::vector<IndexEntry> index;
     if (!loadIndex(deps, index)) {
-        return {false, "account_index_invalid", "账号索引文件读取失败，未写入快照。"};
+        return {false, "account_index_invalid", "账号索引读取失败，未保存凭据。"};
     }
     LoadedSnapshot existing;
     const bool hasExisting = loadProfileSnapshot(deps, id, existing);
@@ -793,7 +793,7 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     const std::vector<std::uint8_t> plainBytes(dumped.begin(), dumped.end());
     const auto encrypted = protectContainer(plainBytes);
     if (!encrypted || !writeBytesAtomic(profileFilePath(deps, id), *encrypted)) {
-        return {false, "snapshot_write_failed", "凭据快照写入失败，请确认程序目录可写。"};
+        return {false, "snapshot_write_failed", "凭据写入失败，请确认程序目录可写。"};
     }
 
     LoadedSnapshot verify;
@@ -817,14 +817,14 @@ AccountOpResult storeSnapshotForLogin(const AccountDeps& deps, const std::string
     }
     if (!found) index.push_back({id, finalAlias, {valueName}, true, timestamp});
     if (!saveIndex(deps, index)) {
-        return {false, "account_index_write_failed", "凭据快照已保存，但账号索引写入失败，请重试保存。"};
+        return {false, "account_index_write_failed", "凭据已保存，但账号索引写入失败，请重试。"};
     }
-    return {true, "captured", "已保存账号 " + accountLabel(finalAlias, trimAscii(loginName)) + " 的登录凭据（未读取密码）。"};
+    return {true, "captured", "已保存 " + accountLabel(finalAlias, trimAscii(loginName)) + " 的登录凭据。"};
 }
 
 AccountOpResult captureForLogin(const AccountDeps& deps, const std::string& loginName, const CaptureOptions& options) {
     if (canonicalAccountLogin(loginName).empty()) {
-        return {false, "invalid_account_name", "账号名无效（需为非空合法邮箱/账号名且不含逗号），无法保存凭据。"};
+        return {false, "invalid_account_name", "账号名无效，无法保存凭据。"};
     }
     const auto candidates = candidateValueNamesForLogin(loginName);
     const auto* vault = effectiveVault(deps);
@@ -835,8 +835,7 @@ AccountOpResult captureForLogin(const AccountDeps& deps, const std::string& logi
         }
     }
     return {false, "account_token_not_found",
-        "战网当前没有该账号（" + trimAscii(loginName) +
-        "）的已保存登录凭据。请先在战网登录该账号并勾选“保持登录”，再保存。"};
+        "未找到 " + trimAscii(loginName) + " 的已保存凭据，请先在战网登录并勾选“保持登录”。"};
 }
 
 bool resolveLoginForAccountId(const AccountDeps& deps, const std::string& accountId, std::string& loginOut) {
@@ -1350,8 +1349,7 @@ AccountSnapshotState queryAccountState(const AccountDeps& deps) {
     });
     state.accounts = std::move(items);
     if (!state.accounts.empty()) {
-        state.statusText = "已保存 " + std::to_string(state.accounts.size()) +
-            " 个可切换账号。选择账号后点击“切换账号”；“删除所选”只移除本地保存的凭据快照。";
+        state.statusText = "已保存 " + std::to_string(state.accounts.size()) + " 个可切换账号";
     }
     return state;
 }
@@ -1395,7 +1393,7 @@ AccountOpResult captureAccountSnapshot(const AccountDeps& deps,
     const std::string& accountId, const std::string& alias) {
     std::string loginName;
     if (!resolveLoginForAccountId(deps, accountId, loginName)) {
-        return {false, "account_not_found", "未找到该账号的登录名，请通过“保存当前账号”确认邮箱后保存。"};
+        return {false, "account_not_found", "未找到该账号的登录名，请使用“保存当前账号”保存。"};
     }
     return captureForLogin(deps, loginName, CaptureOptions{alias, "", 0, false});
 }
@@ -1409,11 +1407,11 @@ AccountOpResult capturePrimaryAccountSnapshot(const AccountDeps& deps) {
     std::string raw;
     ordered_json json;
     if (!readBattleNetConfigRaw(deps.paths, raw, json)) {
-        return {false, "config_not_found", "未找到战网客户端配置文件，请确认已安装并运行过战网。"};
+        return {false, "config_not_found", "未找到 Battle.net.config，请确认战网已运行过。"};
     }
     const auto names = savedAccountNamesFromConfig(json);
     if (names.empty()) {
-        return {false, "no_saved_accounts", "战网当前没有已保存的登录账号名。请先在战网登录并勾选记住账号。"};
+        return {false, "no_saved_accounts", "战网没有已记住的账号，请先登录并勾选记住账号。"};
     }
     CaptureOptions options;
     const auto suggestion = suggestBattleTagForLogin(deps, names.front());
@@ -1431,7 +1429,7 @@ AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string
     }
     std::vector<IndexEntry> index;
     if (!loadIndex(deps, index)) {
-        return {false, "account_index_invalid", "账号索引文件读取失败，已取消删除，未修改快照文件。"};
+        return {false, "account_index_invalid", "账号索引读取失败，已取消删除。"};
     }
     auto it = std::find_if(index.begin(), index.end(), [&accountId](const IndexEntry& entry) {
         return entry.id == accountId;
@@ -1441,7 +1439,7 @@ AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string
     std::error_code ec;
     const bool datExists = std::filesystem::exists(datPath, ec) && !ec;
     if (it == index.end() && !datExists) {
-        return {false, "snapshot_not_found", "该账号不在已保存凭据列表中（可能已被删除），列表已刷新。"};
+        return {false, "snapshot_not_found", "该账号不在已保存列表中（可能已删除），列表已刷新。"};
     }
 
     std::string label = "该账号";
@@ -1458,7 +1456,7 @@ AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string
         ec.clear();
         if (!std::filesystem::remove(datPath, ec) || ec || std::filesystem::exists(datPath, ec)) {
             return {false, "snapshot_delete_failed",
-                "凭据快照文件删除失败（文件可能被占用或目录不可写），未修改索引与账号列表。"};
+                "快照文件删除失败（可能被占用或目录不可写）。"};
         }
     }
 
@@ -1467,11 +1465,10 @@ AccountOpResult deleteAccountSnapshot(const AccountDeps& deps, const std::string
         if (!saveIndex(deps, index)) {
             // queryAccountState skips index rows whose .dat is missing, so the item stays unlisted.
             return {false, "account_index_write_failed",
-                "凭据快照文件已删除，但账号索引更新失败，已刷新列表。"};
+                "快照已删除，但索引更新失败，已刷新列表。"};
         }
     }
-    return {true, "deleted", "已删除已保存账号 " + label +
-        " 的本地凭据快照（未改动战网当前登录、注册表令牌或战网配置）。"};
+    return {true, "deleted", "已删除 " + label + " 的已保存凭据。"};
 }
 
 AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accountId) {
@@ -1479,19 +1476,19 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
     auto* vault = effectiveVault(deps);
 
     if (hooks.hasRunningGame()) {
-        return {false, "game_running", "检测到游戏进程正在运行，请先退出游戏再切换战网账号。"};
+        return {false, "game_running", "游戏正在运行，请先退出游戏再切换账号。"};
     }
 
     LoadedSnapshot targetSnapshot;
     if (!loadProfileSnapshot(deps, accountId, targetSnapshot)) {
         return {false, "snapshot_missing",
-            "该账号尚未收录有效的登录凭据快照，请先在战网登录该账号并点击“保存当前账号”。"};
+            "该账号尚未保存有效凭据，请先登录战网并保存当前账号。"};
     }
 
     std::string configBeforeRaw;
     ordered_json configBefore;
     if (!readBattleNetConfigRaw(deps.paths, configBeforeRaw, configBefore)) {
-        return {false, "config_not_found", "未找到可读取的 Battle.net.config，已取消切换，未做任何修改。"};
+        return {false, "config_not_found", "无法读取 Battle.net.config，已取消切换。"};
     }
 
     // Resolve the token's owning login environment BEFORE closing Battle.net or touching anything.
@@ -1504,19 +1501,15 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
         targetSnapshot.loginEnvironment, targetSnapshot.loginTassadar);
     if (targetEnv.empty() || targetRegion.empty() || targetTassadar.empty()) {
         return {false, "target_region_unknown",
-            "无法确认目标账号的登录环境（国服或国际服），为避免跨服误登录导致令牌被清除已取消切换，未做任何修改。"
-            "请先在该账号所属战网环境正常登录一次并点击“保存当前账号”。"};
+            "无法确认该账号的登录环境（国服/国际服），已取消切换。请在对应环境登录战网后重新保存凭据。"};
     }
-    std::string prevEnv, prevTassadar;
-    (void)readConfigLoginEndpoint(configBefore, prevEnv, prevTassadar);
-    const bool crossRegion = accountRegionFromEnvironment(prevEnv) != targetRegion;
     const std::string envLabel = targetRegion == "CN"
         ? std::string("国服环境") : ("国际服 " + targetRegion + " 环境");
 
     bool battleNetWasRunning = false;
     if (!closeBattleNetIfRunning(hooks, battleNetWasRunning)) {
         return {false, "battlenet_close_failed",
-            "战网客户端未能在限定时间内退出，已取消切换，未修改账号配置或凭据。"};
+            "战网未在规定时间内退出，已取消切换。"};
     }
 
     auto restoreRunningClient = [&]() {
@@ -1552,7 +1545,7 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
     const auto backupReadBack = backupWritten ? readTextFile(backupPath) : std::nullopt;
     if (!backupWritten || !backupReadBack || *backupReadBack != configBeforeRaw) {
         restoreRunningClient();
-        return {false, "config_backup_failed", "战网配置备份失败，已取消切换并保留原配置。"};
+        return {false, "config_backup_failed", "战网配置备份失败，已取消切换。"};
     }
 
     ordered_json configOut = configBefore;
@@ -1576,7 +1569,7 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
     if (!writeTextAtomic(deps.paths.battleNetConfig, configOut.dump(4) + "\n")) {
         (void)writeTextAtomic(deps.paths.battleNetConfig, configBeforeRaw);
         restoreRunningClient();
-        return {false, "config_write_failed", "战网配置写入失败，已恢复原配置并取消切换。"};
+        return {false, "config_write_failed", "战网配置写入失败，已恢复原配置。"};
     }
 
     bool registryOk = true;
@@ -1590,7 +1583,7 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
         (void)writeTextAtomic(deps.paths.battleNetConfig, configBeforeRaw);
         restoreRunningClient();
         return {false, "registry_write_failed",
-            "写入战网登录凭据注册表槽位失败，已回滚原配置并取消切换。"};
+            "凭据写入注册表失败，已回滚并取消切换。"};
     }
 
     const int cookieFailures = deletePublicLoginCookies(deps.paths.localCookieDir);
@@ -1604,15 +1597,14 @@ AccountOpResult switchAccount(const AccountDeps& deps, const std::string& accoun
 
     if (!launched) {
         return {false, "battlenet_launch_failed",
-            "已切换到账号 " + label + "（" + envLabel + "）的配置与凭据，但战网启动失败，请手动启动战网客户端。"};
+            "已切换凭据到 " + label + "（" + envLabel + "），但战网启动失败，请手动启动。"};
     }
     if (cookieFailures > 0) {
         return {true, "switched_cookie_warning",
-            "已切换到账号 " + label + "（" + envLabel + "），但部分旧会话缓存未清理；若战网未自动登录新账号，请在战网窗口确认。"};
+            "已切换到 " + label + "（" + envLabel + "），但部分会话缓存未清理；若未自动登录请在战网确认。"};
     }
     return {true, "switched",
-        "已切换到账号 " + label + "（" + envLabel + "）" + (crossRegion ? "，已同步切换登录环境" : "") +
-        "，战网正在重启并登录。"};
+        "已切换到 " + label + "（" + envLabel + "），战网正在重启登录。"};
 }
 
 } // namespace bnp

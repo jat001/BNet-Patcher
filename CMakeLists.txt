@@ -136,19 +136,10 @@ if(BNP_BUILD_APP)
         "${_bnp_vs_install_dir}/MSBuild/Microsoft/VC/v*/Application Type/Windows Store/10.0/Default.props")
     if(NOT _bnp_official_xaml_targets OR NOT _bnp_store_default_props)
         message(FATAL_ERROR
-            "Microsoft official MSBuild C++ XAML targets are not installed in this Visual Studio instance "
-            "(expected MSBuild/Microsoft/WindowsXaml/v*/Microsoft.Windows.UI.Xaml.CPP.Targets and "
-            "MSBuild/Microsoft/VC/v*/Application Type/Windows Store/10.0/Default.props under ${_bnp_vs_install_dir}).\n"
-            "Recommended: run the project's dependency check/install script (shares checks with scripts/build.ps1, installs only missing items): "
-            "pwsh -File scripts/install-build-deps.ps1 (or powershell.exe -File scripts/install-build-deps.ps1 on Windows PowerShell 5.1).\n"
-            "Manual minimal-closure install via Microsoft's official installer (close any open VS Installer window first):\n"
-            "  \"C:/Program Files (x86)/Microsoft Visual Studio/Installer/setup.exe\" modify --installPath \"${_bnp_vs_install_dir}\" "
-            "--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive\n"
-            "(component type is Component, not Workload; ~347 MiB download closure; does not pull C# Roslyn, .NET 4.8 SDK or ClickOnce).\n"
-            "GUI-only alternative: Visual Studio Installer -> Modify -> Individual components (单个组件), check "
-            "'.NET WinUI 应用开发工具' (Microsoft.VisualStudio.Component.WindowsAppSdkSupport.CSharp), noting it pulls many C#/.NET "
-            "sub-components (~8 GB preview space). This project uses Microsoft's official XAML targets only; custom "
-            "NativeXaml.targets orchestration has been removed and is not used as a fallback.")
+            "Missing Microsoft C++ XAML targets in ${_bnp_vs_install_dir}.\n"
+            "Install via: pwsh -File scripts/install-build-deps.ps1 (or powershell.exe -File scripts/install-build-deps.ps1 on PS 5.1)\n"
+            "Or manually: setup.exe modify --installPath \"${_bnp_vs_install_dir}\" "
+            "--add Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging --passive")
     endif()
 
     set(BNP_WINUI_PROJ "${CMAKE_CURRENT_SOURCE_DIR}/ui/BNet-Patcher.WinUI.vcxproj")

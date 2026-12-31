@@ -104,7 +104,7 @@ bool Controller::requestAccountSwitch(const std::string& accountId) {
     {
         std::lock_guard snapLock(snapshotMutex_);
         snapshot_.accounts.busy = true;
-        snapshot_.accounts.statusText = "正在准备切换战网账号，即将关闭并重启战网客户端…";
+        snapshot_.accounts.statusText = "正在关闭并重启战网客户端…";
         snapshot_.accounts.lastResultKind.clear();
     }
     rescan_ = true; // Wakes the worker loop within one 25 ms sleep step.
@@ -132,11 +132,11 @@ AccountOpResult Controller::capturePrimaryAccount() {
 
 AccountOpResult Controller::deleteAccountSnapshot(const std::string& accountId) {
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换战网账号，请稍候再删除已保存账号。"};
+        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
     }
     std::lock_guard opLock(accountOpMutex_);
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换战网账号，请稍候再删除已保存账号。"};
+        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
     }
     const auto result = bnp::deleteAccountSnapshot(accountDeps_, accountId);
     auto fresh = queryAccountState(accountDeps_);
@@ -163,11 +163,11 @@ BattleTagSuggestion Controller::suggestBattleTag(const std::string& loginName) {
 AccountOpResult Controller::runAccountCapture(const std::function<AccountOpResult()>& action,
     bool primaryOnly, const std::string& knownLogId) {
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换战网账号，请稍候再保存凭据。"};
+        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
     }
     std::lock_guard opLock(accountOpMutex_);
     if (accountSwitchBusy_.load()) {
-        return {false, "account_switch_busy", "正在切换战网账号，请稍候再保存凭据。"};
+        return {false, "account_switch_busy", "正在切换账号，请稍候。"};
     }
     const auto result = action();
     auto fresh = queryAccountState(accountDeps_);

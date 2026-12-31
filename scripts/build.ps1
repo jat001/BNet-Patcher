@@ -82,10 +82,7 @@ $satisfyingPath = Find-SatisfyingInstancePath -Instances $instances -PreferredPa
 
 if ([string]::IsNullOrWhiteSpace($satisfyingPath)) {
     $lines = New-Object 'System.Collections.Generic.List[string]'
-    $lines.Add('=== BNet-Patcher 构建前编译依赖检查未通过 ===')
-    $lines.Add('未找到满足全部构建依赖的 Visual Studio / Build Tools 实例，已在导入 vcvars 与运行 CMake/MSBuild 前终止。')
-    $lines.Add("已发现的 VS 实例数: $($instances.Count)")
-    foreach ($ip in $instances) { $lines.Add("  - $ip") }
+    $lines.Add('构建依赖检查未通过。')
 
     $reportInst = $preferredPath
     $reportDeps = $null
@@ -99,34 +96,27 @@ if ([string]::IsNullOrWhiteSpace($satisfyingPath)) {
         }
     }
 
-    $lines.Add('')
     if ($null -ne $reportDeps) {
-        $lines.Add("候选实例依赖明细（与 install-build-deps.ps1 同一检测逻辑）: $reportInst")
+        $lines.Add("实例 $reportInst 缺失依赖：")
         foreach ($d in $reportDeps) {
-            $tag = if ($d.Satisfied) { '[已具备]' } else { '[缺少]  ' }
-            $lines.Add(("  {0} {1}" -f $tag, $d.Label))
-            if (-not $d.Satisfied) {
-                $lines.Add(("         原因: " + $d.MissingDetail))
-            }
+            if ($d.Satisfied) { continue }
+            $lines.Add(("  - {0}：{1}" -f $d.Label, $d.MissingDetail))
         }
     } else {
-        $lines.Add('未发现可用的 Visual Studio 实例；install-build-deps.ps1 可按需安装官方 Visual Studio Build Tools（默认安装路径）。')
+        $lines.Add('未找到 Visual Studio 实例。')
     }
 
     $lines.Add('')
-    $lines.Add('请运行 scripts/install-build-deps.ps1 检测并安装缺失依赖（默认平台 pwsh）：')
+    $lines.Add('安装缺失依赖（pwsh，加 -Yes 免确认；加 -DryRun 仅预览）：')
     $lines.Add('  pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1')
-    $lines.Add('  # 先预览检测与最小安装计划（不下载不安装）：加 -DryRun；确认后免询问直接安装：加 -Yes（或 -Y）')
-    $lines.Add('在 Windows PowerShell 5.1 中也可以运行：')
+    $lines.Add('Windows PowerShell 5.1：')
     $lines.Add('  powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1')
-    $lines.Add('安装完成并自检通过后，重新运行 scripts/build.ps1 即可。')
-    $lines.Add('（本脚本不会自动运行安装器或修改你的 VS 安装；缺 XAML targets 时按最小闭包补 MSIX.Packaging，不会拉入 C# Roslyn/4.8 SDK/ClickOnce。）')
 
     Write-Output ($lines.ToArray() -join [Environment]::NewLine)
-    throw '缺少构建依赖：请先运行 scripts/install-build-deps.ps1（推荐 pwsh -File .\scripts\install-build-deps.ps1）安装缺失依赖后重试。'
+    throw '缺少构建依赖，请先运行 scripts/install-build-deps.ps1。'
 }
 
-Write-Output "构建依赖检查通过（共享 install-build-deps 检测逻辑），使用 VS 实例: $satisfyingPath"
+Write-Output "构建依赖检查通过：$satisfyingPath"
 
 # ---------------- Build ----------------
 
@@ -175,8 +165,7 @@ if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
     $generatorMatch = [regex]::Match($cacheContent, '(?m)^CMAKE_GENERATOR:INTERNAL=([^\r\n]+)')
     if ($generatorMatch.Success -and $generatorMatch.Groups[1].Value.Trim() -ne 'Ninja') {
         $foundGenerator = $generatorMatch.Groups[1].Value.Trim()
-        $cmakeFilesDir = Join-Path $build 'CMakeFiles'
-        throw "固定构建目录 $build 中存在非 Ninja 的 CMake 缓存（当前生成器: $foundGenerator）。请删除 $cacheFile 与 $cmakeFilesDir（或清空 build 目录）后重试；不要混用 Visual Studio 与 Ninja 生成器。"
+        throw "$build 的 CMake 缓存生成器为 $foundGenerator（非 Ninja），请清空 $build 目录后重试。"
     }
 }
 & $cmake -S $root -B $build -G Ninja `

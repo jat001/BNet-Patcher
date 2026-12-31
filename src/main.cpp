@@ -121,7 +121,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     if (!bnp::ensurePortableDirectories(directory, error)) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);
-        return bnp::reportError("程序目录不可写（" + error + "）。请将程序放在可写目录中；程序不会自动请求管理员权限。");
+        return bnp::reportError("程序目录不可写（" + error + "），请将程序移到可写目录。");
     }
     auto loaded = bnp::loadSettings(directory);
     if (!loaded.error.empty()) {

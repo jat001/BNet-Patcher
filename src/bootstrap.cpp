@@ -14,12 +14,9 @@ std::wstring formatHresult(HRESULT hr) {
 
 std::wstring formatBootstrapFailureMessage(HRESULT hr) {
     return
-        L"无法加载共享 Windows App SDK 1.8 Runtime（HRESULT " + formatHresult(hr) + L"）。\r\n\r\n"
-        L"可能原因：未安装 Microsoft.WindowsAppRuntime.1.8 x64 Runtime，或已安装版本低于程序要求的最低版本（框架 "
-        L"8000.616.304.0）。\r\n"
-        L"请手动安装与系统匹配的 Windows App SDK 1.8 Runtime 后重试。\r\n\r\n"
-        L"程序不会自动下载或安装 Runtime，也不会请求管理员权限（UAC）。\r\n"
-        L"只读命令行 --scan 和 --verify-agent 不依赖该 Runtime，仍可正常使用。";
+        L"无法加载 Windows App SDK 1.8 Runtime（HRESULT " + formatHresult(hr) + L"）。\r\n"
+        L"请手动安装 Microsoft.WindowsAppRuntime.1.8 x64（框架版本 ≥ 8000.616.304.0）后重试。\r\n"
+        L"只读命令行 --scan、--verify-agent 不受影响。";
 }
 
 BootstrapOutcome initializeAppRuntime(

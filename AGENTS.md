@@ -180,12 +180,13 @@ Agent 内部 vector/string 不是可随意伪造的通用 STL 内存。追加或
 - 单击托盘图标打开或聚焦状态窗口，右键打开菜单，不设置双击专属行为或独立气泡面板。
 - 图标只用绿、黄、红、灰表达语言保护总体状态；悬浮提示最多为程序名和简短总体状态，不展示多行产品或语言详情。账号切换成败不影响总体图标颜色。
 - 状态窗口使用可调整大小、适配 DPI 的 WinUI 3 响应式布局，展示 Agent、产品分类、保护状态、最近刷新、简短错误以及“战网账号”切换卡片（选择已收录账号切换、保存当前登录账号凭据、删除已保存凭据快照）；除用户确认的战网账号切换外不提供其他战网已有功能；不提供语言安装、选择或更新按钮。
-- 托盘右键菜单除原有项外，允许包含“切换战网账号”子菜单（列出账号供点击切换并附“保存当前登录账号”项）。
+- 托盘右键菜单除原有项外，允许包含“切换战网账号”子菜单（列出账号供点击切换并附“保存当前账号”项）。
+- 用户可见文案简洁直接：界面文字、Tooltip、弹窗与脚本运行时输出只写当前状态、必要后果与操作入口，不写按钮用法教学、内部路径/实现细节或“不读取 X、不改 Y”式免责清单（安全边界由代码保证），不在疑问句后叠加“是否继续？”，脚本不重复打印冗长说明与免责段落；用户可见文案中 BattleTag 只称 BattleTag，不与“昵称”混用（界面不展示昵称）。
 - 战网账号切换安全与隐私规则：
   - 只使用战网本地已有的登录令牌密文槽位，不读取、不拦截、不保存密码；未收录有效快照的账号不做一键切换。
   - 有 WoW 游戏进程运行时必须拒绝切换；切换前对正在使用的原账号尽力自动刷新其已保存凭据快照（仅限 `accounts.json` 中有有效快照记录的原账号，绝不为未收录或已被用户删除的账号静默新建快照），备份并校验 `Battle.net.config` 成功后才写入；写失败恢复原配置并尽量恢复原战网进程。
   - 国服战网与国际服战网互切（2026-12-30 实机失败复盘后明确）：除 `Client.SavedAccountNames`、`Client.AutoLogin` 外，允许写入战网 `Services` 节的登录环境路由三键 `LastLoginAddress`、`LastLoginRegion`、`LastLoginTassadar`（国服为 `cn.actual.battlenet.com.cn` / `CN` / `account.battlenet.com.cn`，国际服 KR 为 `kr.actual.battle.net` / `KR` / `account.battle.net`）；`AllowedRegions`、`AllowedLocales`、`Language` 及其余字段原样不动。令牌的环境归属优先取快照中记录的 `login_environment`（收录时的 `login_cache` 绑定环境或 `Services.LastLoginAddress`），旧快照回退 `accountLo` 查 `login_cache` 再回退 `region`；仍无法确定环境时返回 `target_region_unknown` 并在关闭战网前失败关闭（零修改），绝不拿国服令牌去国际服登录器或反之。
-  - 收录凭据由用户在战网正常登录后主动确认归属并触发“保存当前登录账号”（默认取 `Client.SavedAccountNames` 首位或用户在确认框中指定），不在后台静默猜测账号归属；快照槽位值名必须与该账号登录名哈希严格匹配，防止串号。
+  - 收录凭据由用户在战网正常登录后主动确认归属并触发“保存当前账号”（默认取 `Client.SavedAccountNames` 首位或用户在确认框中指定），不在后台静默猜测账号归属；快照槽位值名必须与该账号登录名哈希严格匹配，防止串号。
   - 界面与列表范围（2026-12-29 用户二次确认）：界面显示**完整邮箱（不脱敏）**与可识别的 BattleTag/区域；主切换列表（状态窗口下拉与托盘子菜单）**只列出已保存凭据快照的账号**，不把 `SavedAccountNames` 中未保存凭据的邮箱混入列表。`Client.SavedAccountNames` 仅用于卡片只读“战网当前”提示和保存弹窗的候选邮箱列表（支持手动输入完整邮箱）。凭据槽位始终按用户确认的邮箱哈希定位，昵称标签选错只影响显示不影响凭据归属。
   - 删除已保存账号快照（2026-12-30 用户确认）：状态窗口账号卡片提供“删除所选”（`AccountDeleteButton`，二次确认走 `showModalBox`）。只删除本程序 `state/accounts/<profileId>.dat`（`profileId` 严格校验 16 位小写 hex）并移除 `accounts.json` 对应索引项；**绝不读取、写入或删除注册表 `UnifiedAuth` 任何值（连 `contains` 都不调用）**，不退出战网当前登录，不改 `Battle.net.config`（`SavedAccountNames` 原样保留）、不写配置备份、不动 Cookie、语言保护或托盘图标颜色。删除后切换其他账号时不得被切走自动刷新重新收录。日志事件 `account_delete_finished` 仅记 `profile_id`（合法 16 hex 时）、`result_code`、`ok`。
   - BattleTag 只读来源：允许用 Windows 10+ 系统自带 `winsqlite3.dll`（`LoadLibraryExW` + `LOAD_LIBRARY_SEARCH_SYSTEM32`）以 `SQLITE_OPEN_READONLY` 打开 `%LOCALAPPDATA%\Battle.net\CachedData.db`，**只查询 `login_cache` 表的 `account_id_lo`、`battle_tag`、`environment` 三列**（不读其他表、不写库、不改文件内容/时间戳）；并按 `<hex(lo)>.config` 与 `Account/<lo>/account.db` 修改时间做唯一最近活跃推断用于预填，弹窗由用户核对确认。活跃推断昵称只在该邮箱自身 `UnifiedAuth` 槽位仍存在（仅 `contains` 类型/大小查询，不读字节）时才与 `primaryLogin` 配对或预填，避免登录失败删槽后把别的账号昵称拼到旧邮箱旁。绝不读取/解密 `EncryptionKey`、`account.db` 或 `UnifiedAuth` 内容。

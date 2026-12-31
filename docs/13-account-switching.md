@@ -77,13 +77,13 @@
 ### 3.1 收录当前账号凭据（手动确认归属）
 
 - 不后台静默猜测凭据归属。窗口“保存当前账号”弹出 `ContentDialog`：
-  - **归属邮箱框**（可编辑 `ComboBox`，`AccountCaptureDialogCombo`）：下拉列出 `Client.SavedAccountNames`（战网已记住的完整邮箱）以及已保存档案中不在该列表的完整邮箱；也可直接键入完整邮箱。**初始值始终默认 `primaryLogin`（即 `SavedAccountNames[0]`，与主卡片只读“战网当前”和托盘“保存当前登录账号”完全一致）**；只有 `primaryLogin` 为空时才回退到第一个候选邮箱。**不取主切换下拉框当前选中的已保存目标账号**（2026-12-30 修正：该弹窗标题与语义都是“保存当前登录账号凭据”，此前优先取切换下拉框选中项导致战网已切到新账号 `B` 时下拉里还开着旧保存账号 `A`、弹窗却默认填 `A` 的不一致）。
-  - **BattleTag 框**（可编辑 `ComboBox`，`AccountCaptureTagCombo`）：标签为“BattleTag（请与战网左上角昵称核对，可修改或下拉选择本机缓存昵称）：”，下拉列出本机 `login_cache` 中的全部 BattleTag 候选，也可手动输入。初始默认当前登录邮箱且 `primaryBattleTag` 非空时，直接预填主卡片“战网当前”所示的 `primaryBattleTag` / `primaryRegion`（保证卡片显示与弹窗默认值逐项一致）；无 `primaryBattleTag` 或后续切换邮箱下拉项时来自 `suggestBattleTagForLogin`：该邮箱已有保存昵称则优先用已有昵称，否则若有唯一活跃账号推断则预填推断的 BattleTag 与区域提示（`AccountCaptureTagHint`），两者都没有则留空。活跃推断分支额外要求该邮箱自身 `UnifiedAuth` 槽位仍存在（`contains` 只查大小），避免把别的登录中账号的昵称预填给一个已掉线的残留默认邮箱。
+  - **归属邮箱框**（可编辑 `ComboBox`，`AccountCaptureDialogCombo`）：下拉列出 `Client.SavedAccountNames`（战网已记住的完整邮箱）以及已保存档案中不在该列表的完整邮箱；也可直接键入完整邮箱。**初始值始终默认 `primaryLogin`（即 `SavedAccountNames[0]`，与主卡片只读“战网当前”和托盘“保存当前账号…”一致）**；只有 `primaryLogin` 为空时才回退到第一个候选邮箱。**不取主切换下拉框当前选中的已保存目标账号**（2026-12-30 修正：该弹窗标题与语义都是“保存当前账号”，此前优先取切换下拉框选中项导致战网已切到新账号 `B` 时下拉里还开着旧保存账号 `A`、弹窗却默认填 `A` 的不一致）。
+  - **BattleTag 框**（可编辑 `ComboBox`，`AccountCaptureTagCombo`）：标签为“BattleTag：”，下拉列出本机 `login_cache` 中的全部 BattleTag 候选，也可手动输入。初始默认当前登录邮箱且 `primaryBattleTag` 非空时，直接预填主卡片“战网当前”所示的 `primaryBattleTag` / `primaryRegion`（保证卡片显示与弹窗默认值逐项一致）；无 `primaryBattleTag` 或后续切换邮箱下拉项时来自 `suggestBattleTagForLogin`：该邮箱已有保存昵称则优先用已有昵称，否则若有唯一活跃账号推断则预填推断的 BattleTag 与区域提示（`AccountCaptureTagHint`），两者都没有则留空。活跃推断分支额外要求该邮箱自身 `UnifiedAuth` 槽位仍存在（`contains` 只查大小），避免把别的登录中账号的昵称预填给一个已掉线的残留默认邮箱。
   - **预填写入时机（2026-12-30 修复）**：WinUI 3 可编辑 `ComboBox` 在模板加载/进入可视树时会用 `SelectedItem`（默认 `nullptr`）同步内部 `TextBox.Text`，因此在 `dialog.ShowAsync()` 之前单独给 `.Text` 赋的预填值会在弹窗打开时被清成空白，只有手动下拉选一项才出现。现改为在 `ContentDialog.Opened`（控件已完成加载）中执行初始预填，并由 `applyTagValue` 同时设置匹配的 `SelectedItem`（若在候选列表中）和 `.Text`；邮箱 `SelectionChanged` 同样走统一的 `applyLoginPrefill`（用 `CaptureDialogGuard` 抑制程序化赋值期间的重入与提示覆盖）。这样弹窗一打开输入框内就已填好 BattleTag，且下拉选择某项后能正确同步 `accountLo`。
   - **备注框**（`TextBox`）：预填该邮箱已有备注，可修改（UTF-8 清洗、去控制字符、最多 48 个 UTF-16 单元）。
   - 点“保存凭据”后调用 `captureAccountByLogin`（`explicitBattleTag=true`）：
     - `accountLo` 绑定规则：若用户点选了下拉项且文本未改动则使用该选项的 `accountLo`（核心仍会校验该 `accountLo` 对应记录与最终 `battleTag` 一致才绑定，不一致自动解绑）；否则传 `0` 让核心在 `login_cache` 中按最终 `battleTag` 精确查找——**恰好 1 条匹配**才自动绑定 `accountLo`（便于以后昵称变化自动刷新）；多条同名或找不到则保持 `accountLo=0`，只把用户填写的文字作为普通标签保存，绝不张冠李戴。
-  - 托盘“保存当前登录账号…”则用原生确认框确认当前 `SavedAccountNames[0]` 完整邮箱并显示推断 BattleTag 供核对，确认后执行 `capturePrimaryAccountSnapshot`（自动附带推断出的 BattleTag 如有）。
+  - 托盘“保存当前账号…”则用原生确认框确认当前 `SavedAccountNames[0]` 完整邮箱并显示推断 BattleTag 供核对，确认后执行 `capturePrimaryAccountSnapshot`（自动附带推断出的 BattleTag 如有）。
 - **登录环境归属记录（`login_environment` / `login_tassadar`）**：显式收录时，`login_environment` 优先取已验证绑定 `accountLo` 在 `login_cache` 中的 `environment`（用户确认过 BattleTag 绑定），无绑定时取当前 `Battle.net.config` `Services.LastLoginAddress`；`login_tassadar` 在当前 `Services` 地址与 `login_environment` 相同时原样采用 `Services.LastLoginTassadar`（逐字保留客户端实测值），否则按区域推导（`CN` → `account.battlenet.com.cn`，非 CN 两字母区域 → `account.battle.net`）。切走时静默自动刷新（`explicitBattleTag=false`）若已有 `login_environment` 则**原样保留**不覆盖，防止配置里暂时残留的别的环境地址污染已存令牌的路由归属。
 - 核心收录步骤：
   1. 规范化并校验 `loginName`（trim、非空、3–254 字节、不含逗号与控制字符、合法 UTF-8）；非法报 `invalid_account_name`。
@@ -93,7 +93,7 @@
 
 ### 3.2 一键切换流程
 
-主切换列表只包含已保存快照的账号；没有已保存账号时下拉列表为空、`AccountSwitchButton` 禁用，托盘菜单只显示置灰“（尚未保存账号）”与“保存当前登录账号…”。避免无凭据盲切把当前账号顶下线后新账号又登不上。
+主切换列表只包含已保存快照的账号；没有已保存账号时下拉列表为空、`AccountSwitchButton` 禁用，托盘菜单只显示置灰“（尚未保存账号）”与“保存当前账号…”。避免无凭据盲切把当前账号顶下线后新账号又登不上。
 
 执行顺序（在 Controller 工作线程）：
 
@@ -115,7 +115,7 @@
    - 其余字段（含 `LoginSettings.AllowedRegions`、`AllowedLocales`、`Client.Language`、`Games` 等）原样保留，UTF-8 无 BOM 原子写回。写失败 → 恢复原配置原文并尽量重启原战网，返回 `config_write_failed`。
 9. **恢复目标令牌槽位**：把快照内各值通过 `vault->write` 写回 `UnifiedAuth` 对应值名（不删其他值）。任一项失败 → 原子回滚 `Battle.net.config` 为原字节（连同原 `Services` 三键一起回滚）并尽量重启原战网，返回 `registry_write_failed`。
 10. **清理公共网页会话缓存**：仅删除 `%LOCALAPPDATA%\Battle.net\BrowserCaches\common\Network\` 下白名单 `Cookies`、`Cookies-journal`、`Cookies-wal`、`Cookies-shm`（国服 `.battlenet.com.cn` 与国际服 `.battle.net` 的公共会话 Cookie 一并清除，避免旧区域门户会话抢占；检查属性，跳过目录和重解析点/符号链接，**从不读取内容、从不备份**；不动 `BrowserCaches\<lo>` 按账号目录与 `LocalPrefs.json`）。个别文件删除失败返回 `switched_cookie_warning` 警告提示，不回滚已完成的切换。
-11. **启动战网与提示**：解析 `Battle.net.exe` 路径并启动。成功提示带上目标环境标签（如 `（国服环境）` 或 `（国际服 KR 环境）`，跨服时再附 `已同步切换登录环境`）；启动失败返回 `battlenet_launch_failed` 提示手动启动。成功后 Controller 立即重新扫描 Agent 并自动重新附加语言保护。
+11. **启动战网与提示**：解析 `Battle.net.exe` 路径并启动。成功提示带上目标账号与环境标签（如 `（国服环境）` 或 `（国际服 KR 环境）`）；启动失败返回 `battlenet_launch_failed` 提示手动启动。成功后 Controller 立即重新扫描 Agent 并自动重新附加语言保护。
 
 ### 3.3 切换后预期与限制
 
@@ -124,8 +124,8 @@
 
 ### 3.4 删除已保存账号快照（2026-12-30 新增）
 
-- **入口**：状态窗口账号卡片下拉框选中目标已保存账号后点击“删除所选”（`AccountDeleteButton`）。托盘右键“切换战网账号”子菜单维持原有范围（账号项 + “保存当前登录账号…”），不在托盘提供删除。
-- **二次确认与模态安全**：点击后先收起 `AccountComboBox` 下拉，再通过 `UiSession::showModalBox` 弹出 `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2` 确认框（默认焦点在“否”，完整显示待删账号的邮箱/昵称/备注标签，明确说明“只删本工具本地凭据快照，不影响战网当前登录、不删注册表令牌、不改 `Battle.net.config`；之后需重新登录保存才能再免密切回”）。确认框走模态计数保护，开着期间定时器不重绘、托盘退出延迟到模态循环退出后执行；选“否”直接返回且零改动。
+- **入口**：状态窗口账号卡片下拉框选中目标已保存账号后点击“删除所选”（`AccountDeleteButton`）。托盘右键“切换战网账号”子菜单维持原有范围（账号项 + “保存当前账号…”），不在托盘提供删除。
+- **二次确认与模态安全**：点击后先收起 `AccountComboBox` 下拉，再通过 `UiSession::showModalBox` 弹出 `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2` 确认框（默认焦点在“否”，显示待删账号的邮箱/BattleTag/备注标签，并说明“仅删除本工具保存的快照，不影响战网当前登录”）。确认框走模态计数保护，开着期间定时器不重绘、托盘退出延迟到模态循环退出后执行；选“否”直接返回且零改动。
 - **核心删除步骤（`bnp::deleteAccountSnapshot`）**：
   1. 严格校验 `accountId` 匹配 `^[0-9a-f]{16}$`（防路径穿越），非法直接返回 `invalid_account_id`、不触碰任何文件。
   2. 读取 `accounts.json`：若索引文件存在但 JSON 损坏/格式非法（`loadIndex` 返回 `false`），返回 `account_index_invalid` **失败关闭、不删 `.dat`**。
@@ -144,16 +144,16 @@
 ## 4. 界面与托盘细节
 
 - **状态窗口“战网账号”卡片**（位于操作按钮行下方、产品保护标题上方，圆角卡片）：
-  - 左侧“战网账号”标题 + `AccountPrimaryText`（只读 `战网当前：<完整邮箱>（推断 BattleTag）`；无 `SavedAccountNames` 时显示 `战网当前：未检测到`。`primaryBattleTag`/`primaryRegion` 仅在 `primaryLogin` 自身的 `UnifiedAuth` 槽位仍存在（`contains` 查询）时才从最近活跃推断填入，若上次跨服登录失败导致槽位已被战网删除，则只显示邮箱不拼接其他账号的昵称。悬停提示说明这来自战网配置文件的当前默认邮箱，**不是已保存凭据**，下方列表只显示已保存账号）。左栏宽 190 DIP 自动换行，确保完整邮箱与昵称可读。
+  - 左侧“战网账号”标题 + `AccountPrimaryText`（只读 `战网当前：<完整邮箱>（推断 BattleTag）`；无 `SavedAccountNames` 时显示 `战网当前：未检测到`。`primaryBattleTag`/`primaryRegion` 仅在 `primaryLogin` 自身的 `UnifiedAuth` 槽位仍存在（`contains` 查询）时才从最近活跃推断填入，若上次跨服登录失败导致槽位已被战网删除，则只显示邮箱不拼接其他账号的 BattleTag。悬停提示显示同一行完整文本以便查看长邮箱，不附加来源解释）。左栏宽 190 DIP 自动换行，确保完整邮箱与 BattleTag 可读。
   - `AccountComboBox`：**只列出已保存凭据的账号**，`Items` 存**纯字符串（`hstring`）数据项**，字符串为 `accountListLabel`（`accountDisplayLabel` 即 `<完整邮箱> [BattleTag 区域]`，有备注再附 ` - 备注`；若与战网当前默认邮箱一致再标 `（当前）`）。未保存过时为空列表，`PlaceholderText` 为“尚未保存可切换账号”。**不在 `Items` 中放预建的 `ComboBoxItem` UIElement**：早期在 `Items` 中放 `ComboBoxItem` 容器并在删除后原地改 `Content`/`Tag` + 移除尾部容器，会让选择框视觉显示空白而 UIA `SelectionPattern` 仍报告选中项（真实截图实测复现）；改成字符串数据项后由 WinUI 自动管理容器与选择框 `ContentPresenter`，`selectedAccountId()` 通过当前快照 `accountListLabel` 匹配选中字符串反查 `id`，刷新列表时按 `desiredId` 保留选中项（下拉展开时不改 `Items`，等收起后同步），轮询不跳选中项。
   - **卡片内部布局（2026-12-30 视觉截图复核后修正版）**：平铺 **3 行 × 2 列 `Grid`**（`RowSpacing="8" ColumnSpacing="12"`，3 个 `Auto` 行，`Auto` + `*` MinWidth 180 列，无内层包装 Grid）——左栏标题与 `AccountPrimaryText`（宽 190 DIP）在 `Grid.Column="0" Grid.Row="0" Grid.RowSpan="2"`（只占第 0–1 行）垂直居中；`AccountComboBox` 独占 `Grid.Column="1" Grid.Row="0"`（通栏宽横向拉伸）；三个按钮的水平 `StackPanel`（`Spacing="10"`）独占 `Grid.Column="1" Grid.Row="1"`；`AccountFeedbackText` **独占 `Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"`（第 2 行）**。（早期版本只定义了 2 行却让反馈文字放在 `Grid.Row="1"`，与左栏 `RowSpan="2"` 和右栏 `RowSpan="2"` 同格叠加，造成严重叠字，已由用户截图反馈并修复。）该结构保证默认、窄宽（780 DIP）与最小窗口（720 DIP）下全部控件互不重叠、不横向溢出，已经真实屏幕截图逐张看图确认。
-  - `AccountSwitchButton`（“切换账号”）：仅当选中已保存账号且非 `busy` 时启用，文本在切换中变为“切换中…”。点击弹 `MB_YESNO | MB_DEFBUTTON2` 确认框（显示完整邮箱与昵称）后异步切换。
+  - `AccountSwitchButton`（“切换账号”）：仅当选中已保存账号且非 `busy` 时启用，文本在切换中变为“切换中…”。点击弹 `MB_YESNO | MB_DEFBUTTON2` 确认框（显示完整邮箱与 BattleTag）后异步切换。
   - `AccountDeleteButton`（“删除所选”）：有选中项（`selectedItem != nullptr`）且非 `busy` 时启用；点击调用 `confirmDeleteSelectedAccount()`（带 `modalLoopDepth() == 0` 守卫与 `ui_exception_caught` 兜底捕获），走 3.4 节确认与删除流程。成功后立即原地刷新列表（`lastRenderSignature_` 与 `lastAccountListSignature_` 清空后走 `renderSnapshotSafe`）；若删除的是下拉框当前选中项，`desiredId` 失效后按“优先当前登录 `isPrimary`、其次第一个剩余账号”自动改选，列表空了则 `SelectedIndex=-1` 并禁用切换/删除按钮。确认返回后若删除失败（非 `snapshot_not_found`）再顺序弹出一次 `MB_OK` 警告框（此时前一个确认框的模态循环已退出、`modalLoopDepth_` 已归零，不构成嵌套模态）。
   - `AccountCaptureButton`（“保存当前账号”）：非 `busy` 时可用，点击弹出上述三栏 `ContentDialog`（`DefaultContentDialogStyle`）。所有子控件只 `Append` 一次（避免重复 `Append` 同一 XAML 元素抛 `0x800F1000`）。
-  - `AccountFeedbackText`：0 已保存账号时显示“尚未保存可切换账号。请在战网登录并勾选“保持登录”后点击“保存当前账号”。”，有已保存账号且无最近操作结果时显示“已保存 N 个可切换账号。选择账号后点击“切换账号”；“删除所选”只移除本地保存的凭据快照。”（`queryAccountState` 生成；此前 `statusText` 默认固定写死“尚未保存”，导致已有 5 个已保存账号时仍提示尚未保存，已由截图发现并修复）；有收录/切换/删除操作后显示最近操作结果并按 `success`（绿）/ `warning`（琥珀）/ `error`（红）着色（Controller 轮询在 `lastResultKind` 或 `lastResultTime` 非空时保留该结果提示），不进入顶部 `ErrorBanner` 或 `OverallStatus`。
+  - `AccountFeedbackText`：0 已保存账号时显示“尚未保存可切换账号，请登录战网后保存当前账号。”，有已保存账号且无最近操作结果时显示“已保存 N 个可切换账号”（`queryAccountState` 生成；此前 `statusText` 默认固定写死“尚未保存”，导致已有 5 个已保存账号时仍提示尚未保存，已由截图发现并修复）；有收录/切换/删除操作后显示最近操作结果并按 `success`（绿）/ `warning`（琥珀）/ `error`（红）着色（Controller 轮询在 `lastResultKind` 或 `lastResultTime` 非空时保留该结果提示），不进入顶部 `ErrorBanner` 或 `OverallStatus`。
 - **尺寸**：默认 `1040x790` DIP，最小 `720x560` DIP；最小宽度下账号卡片各列与按钮总宽不横向溢出。
 - **托盘右键“切换战网账号”子菜单**：
-  - 只列出已保存凭据的账号（格式同 `accountDisplayLabel`，当前默认账号附 `（当前）`）；没有已保存账号时只显示一行置灰“（尚未保存账号）”，底部始终附“保存当前登录账号…”。`busy` 时全部置灰防重复点击。
+  - 只列出已保存凭据的账号（格式同 `accountDisplayLabel`，当前默认账号附 `（当前）`）；没有已保存账号时只显示一行置灰“（尚未保存账号）”，底部始终附“保存当前账号…”。`busy` 时全部置灰防重复点击。
   - 命令 ID：`ID_TRAY_ACCOUNT_CAPTURE = 1008`；账号动态项从 `ID_TRAY_ACCOUNT_SWITCH_BASE = 2000` 起（上限 128 个），原菜单 ID `1001–1007` 不变。子菜单 `HMENU` 挂到主菜单后由末尾 `DestroyMenu(menu)` 级联销毁，不二次销毁句柄。菜单仍在隐藏普通顶层窗口接收 `WM_COMMAND`。
 
 ## 5. 日志与隐私
