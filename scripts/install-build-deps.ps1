@@ -1,49 +1,48 @@
 ﻿<#
 .SYNOPSIS
-检测本项目的构建依赖（VS Installer + 至少一个 VS 实例 + 最小必需组件），提示缺失项并按需安装。
+Checks this project's build dependencies and installs only the missing ones after confirmation.
 
 .DESCRIPTION
-只做依赖检测与缺失依赖安装，不编译项目、不安装/下载任何 Windows App SDK 或游戏语言包。
-检测原则：
-  1. 以“文件是否存在/工具是否可用”判定每项依赖是否已满足，只要文件已具备就绝不重复安装对应组件
-     （例如官方 C++ XAML targets 已通过其它方式装好时，不会重复安装 MSIX targets 组）。
-  2. 对需要补装的组件，结合安装器 catalog 的非 Optional/非 Recommended 依赖闭包做差集与子集去重：
-     闭包展开时按目标实例的 productArch、本机兼容 machineArch 与已安装语言过滤 catalog 中的架构/语言变体，
-     与微软安装器的适用性过滤保持一致，不会把本机不适用的 ARM64 或其它语言资源包算进预估新增下载；
-     闭包已被其他已选根组件或已安装包覆盖的候选根不再重复传给安装器。
-  3. 有现成 VS 实例时，在现有实例上只补缺失部分，不新建实例。
-     没有任何 VS 实例时，安装微软官方 Visual Studio Build Tools（官方默认路径，不传 --installPath）。
-  4. 默认交互询问是否安装，用户输入 y/yes 才执行；传入 -Yes（或 -Y）可绕过询问直接安装缺失项。
-  5. 脚本自身绝不修改用户的 VS 安装（除非用户确认安装），也不会在后台强杀安装器进程。
-  6. 默认平台为 pwsh（PowerShell 7+），同时完整兼容 Windows PowerShell 5.1（powershell.exe）。
-  7. 依赖检测函数、实例发现与闭包计算放在 scripts/build-deps-common.ps1，与 build.ps1 构建前检查共享同一实现。
+Dependency detection and missing-dependency installation only; never builds the project or installs
+Windows App SDK or game language packs.
+Rules:
+  1. A dependency is satisfied when its required files/tools exist; satisfied items are never reinstalled.
+  2. Missing components use non-Optional/non-Recommended catalog closures with subset deduplication and
+     applicability filtering (productArch, machineArch, installed languages) matching VS Installer.
+  3. Modifies the best existing VS instance; if no VS instance exists, installs Visual Studio Build Tools
+     to its official default path (no --installPath).
+  4. Asks y/yes by default; -Yes (or -Y) skips the prompt. -DryRun prints the plan and makes no changes.
+  5. Never modifies the user's VS installation without confirmation or force-kills installer processes.
+  6. Default host is pwsh (PowerShell 7+); Windows PowerShell 5.1 is also supported.
+  7. Shares checks and closure logic with build.ps1 via scripts/build-deps-common.ps1.
+All script output is English-only.
 
 .PARAMETER Yes
-跳过脚本的 Y/N 确认询问，直接通过微软官方安装器安装检测到的缺失依赖。别名：-Y。
+Skips the Y/N confirmation prompt. Alias: -Y.
 
 .PARAMETER DryRun
-只执行检测和安装计划计算（含待安装根组件列表与预估增量下载量），不询问、不下载、不安装任何内容。
+Only checks dependencies and prints the minimal installation plan without prompting, downloading or installing.
 
 .PARAMETER InstallerDirectory
-可选：指定 Visual Studio Installer 所在目录（默认自动使用 C:\Program Files (x86)\Microsoft Visual Studio\Installer）。
+Optional Visual Studio Installer directory (defaults to C:\Program Files (x86)\Microsoft Visual Studio\Installer).
 
 .PARAMETER PackagesMetadataDirectory
-可选：指定 Visual Studio 实例元数据目录（默认 %ProgramData%\Microsoft\VisualStudio\Packages），用于读取实例已安装包集合与通道 catalog 以计算最小闭包。
+Optional VS package metadata directory (defaults to %ProgramData%\Microsoft\VisualStudio\Packages).
 
 .PARAMETER WindowsKitsRoot
-可选：指定 Windows Kits 10 根目录（默认 %ProgramFiles(x86)%\Windows Kits\10），用于检测 SDK 头文件、x64 库与 UAP 元数据。
+Optional Windows Kits 10 root (defaults to %ProgramFiles(x86)%\Windows Kits\10).
 
 .EXAMPLE
 pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
-在默认平台 pwsh 中检测缺失依赖，列出清单并询问是否安装。
+Checks missing dependencies, lists the plan and asks before installing in pwsh.
 
 .EXAMPLE
 pwsh -File .\scripts\install-build-deps.ps1 -Yes
-在 pwsh 中检测到缺失依赖后直接安装，不询问。
+Installs missing dependencies without prompting in pwsh.
 
 .EXAMPLE
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1 -DryRun
-在 Windows PowerShell 5.1 中只查看缺失依赖与最小安装计划，不做任何修改（脚本同样兼容 5.1）。
+Previews missing dependencies and the install plan in Windows PowerShell 5.1 without changes.
 #>
 [CmdletBinding()]
 param(
@@ -86,13 +85,13 @@ $hasInstaller = Test-Path -LiteralPath $setupExe -PathType Leaf
 # Discover installed VS instances (shared helper, including BuildTools via -products *).
 $instances = @(Get-InstalledVsInstances -InstallerDirectory $InstallerDirectory -PackagesRoot $packagesRoot)
 
-Write-Output '=== 构建依赖检测 ==='
-Write-Output ("VS Installer: " + $(if ($hasInstaller) { '已安装' } else { "未找到（$InstallerDirectory）" }))
+Write-Output '=== Build Dependency Check ==='
+Write-Output ("VS Installer: " + $(if ($hasInstaller) { 'Installed' } else { "Not found ($InstallerDirectory)" }))
 if ($instances.Count -gt 0) {
-    Write-Output "VS 实例（$($instances.Count) 个）："
+    Write-Output "Visual Studio instances ($($instances.Count)):"
     foreach ($ip in $instances) { Write-Output "  - $ip" }
 } else {
-    Write-Output 'VS 实例: 0'
+    Write-Output 'Visual Studio instances: 0'
 }
 
 # Evaluate dependencies on all existing instances (or plan Build Tools if none).
@@ -108,8 +107,8 @@ if ($instances.Count -gt 0) {
     $satisfyingPath = Find-SatisfyingInstancePath -Instances $instances -PreferredPath '' -WindowsKitsRoot $resolvedWindowsKitsRoot
     if (-not [string]::IsNullOrWhiteSpace($satisfyingPath)) {
         Write-Output ''
-        Write-Output "构建依赖已就绪：$satisfyingPath"
-        if ($DryRun) { Write-Output '[DryRun] 未做任何更改。' }
+        Write-Output "Build dependencies are ready: $satisfyingPath"
+        if ($DryRun) { Write-Output '[DryRun] No changes were made.' }
         exit 0
     }
 
@@ -124,16 +123,16 @@ if ($instances.Count -gt 0) {
 Write-Output ''
 $missingItems = New-Object 'System.Collections.Generic.List[object]'
 if ($mode -eq 'modify') {
-    Write-Output "目标实例: $targetInstPath"
-    Write-Output '缺失依赖：'
+    Write-Output "Target instance: $targetInstPath"
+    Write-Output 'Missing dependencies:'
     foreach ($d in $instanceDeps) {
         if ($d.Satisfied) { continue }
-        Write-Output ("  - {0}：{1}" -f $d.Label, $d.MissingDetail)
+        Write-Output ("  - {0}: {1}" -f $d.Label, $d.MissingDetail)
         $missingItems.Add($d)
     }
 } else {
-    Write-Output '目标：安装 Visual Studio Build Tools（默认路径）'
-    Write-Output '待补组件：'
+    Write-Output 'Target: install Visual Studio Build Tools (default location)'
+    Write-Output 'Components to install:'
     # Build Tools default closure (without Optional/Recommended) already provides MSBuild and NuGet.
     foreach ($d in (Get-DependencyDefinitions)) {
         if ($d.Key -eq 'msbuild' -or $d.Key -eq 'nuget') { continue }
@@ -141,7 +140,7 @@ if ($mode -eq 'modify') {
         $missingItems.Add($d)
     }
     if (-not $hasInstaller) {
-        Write-Output '  - Visual Studio Installer（经官方 Bootstrapper 安装）'
+        Write-Output '  - Visual Studio Installer (via official Bootstrapper)'
     }
 }
 
@@ -253,17 +252,16 @@ if ($null -eq $plan) {
 
 $selectedRootIds = @($plan.RootIds)
 Write-Output ''
-Write-Output "待安装根组件（$($selectedRootIds.Count) 个）："
+Write-Output "Root components to install ($($selectedRootIds.Count)):"
+# Print component IDs (canonical ASCII) instead of locale-dependent catalog titles.
 foreach ($rid in $selectedRootIds) {
-    $t = $rid
-    if ($null -ne $catalogMap -and $catalogMap.Titles.ContainsKey($rid)) { $t = $catalogMap.Titles[$rid] }
-    if ($t -ne $rid) { Write-Output ("  - {0} ({1})" -f $t, $rid) } else { Write-Output ("  - " + $t) }
+    Write-Output ("  - " + $rid)
 }
 if ($plan.NewPackageCount -gt 0) {
     $mib = [math]::Round($plan.EstimatedDownloadBytes / 1MB, 2)
-    Write-Output ("预估新增下载: 约 {0} 个包、{1} MiB" -f $plan.NewPackageCount, $mib)
+    Write-Output ("Estimated additional download: about {0} packages, {1} MiB" -f $plan.NewPackageCount, $mib)
 } else {
-    Write-Output '预估新增下载: 由安装器在线解析'
+    Write-Output 'Estimated additional download: resolved online by the installer'
 }
 
 # Compute the exact argument list that would be passed to Microsoft's installer.
@@ -291,26 +289,26 @@ if (-not $Yes) {
     Write-Output ''
     $answer = ''
     try {
-        $answer = Read-Host '是否安装以上缺失依赖？[y/N]'
+        $answer = Read-Host 'Install the missing dependencies above? [y/N]'
     } catch {
-        Write-Output '无法读取交互输入（未传入 -Yes），已取消安装。'
+        Write-Output 'Could not read interactive input (pass -Yes to skip confirmation). Installation cancelled.'
         exit 2
     }
     $normalized = ''
     if ($null -ne $answer) { $normalized = $answer.Trim().ToLowerInvariant() }
     if ($normalized -ne 'y' -and $normalized -ne 'yes') {
-        Write-Output '已取消安装。'
+        Write-Output 'Installation cancelled.'
         exit 2
     }
 } else {
     Write-Output ''
-    Write-Output '开始安装缺失依赖…'
+    Write-Output 'Starting dependency installation...'
 }
 
 # Refuse to run concurrently with another VS Installer session.
 $runningSetup = @(Get-Process -Name setup, vs_installer -ErrorAction SilentlyContinue)
 if ($runningSetup.Count -gt 0) {
-    Write-Output 'Visual Studio Installer 正在运行，请关闭后重试。'
+    Write-Output 'Visual Studio Installer is currently running. Close it and try again.'
     exit 1
 }
 
@@ -320,12 +318,12 @@ $argsList = $plannedArgs
 
 if ($mode -eq 'modify') {
     Write-Output ''
-    Write-Output ("正在执行: setup.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
+    Write-Output ("Running: setup.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
     $exitCode = Invoke-SetupProcess -FilePath $setupExe -Arguments $argsList
 } elseif ($hasInstaller) {
     # Existing VS Installer, no instances: install Build Tools with official default path (no --installPath).
     Write-Output ''
-    Write-Output ("正在执行: setup.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
+    Write-Output ("Running: setup.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
     $exitCode = Invoke-SetupProcess -FilePath $setupExe -Arguments $argsList
 } else {
     # Bare machine without VS Installer: download official Build Tools bootstrapper (default path, --wait supported by bootstrapper).
@@ -334,23 +332,23 @@ if ($mode -eq 'modify') {
     New-Item -ItemType Directory -Force -Path $btDir | Out-Null
     $btExe = Join-Path $btDir 'vs_BuildTools.exe'
     Write-Output ''
-    Write-Output "下载 Build Tools Bootstrapper: $btUrl"
+    Write-Output "Downloading Build Tools Bootstrapper: $btUrl"
     try {
         Invoke-WebRequest -Uri $btUrl -OutFile $btExe -UseBasicParsing -TimeoutSec 300
     } catch {
-        Write-Output ("Bootstrapper 下载失败: " + $_.Exception.Message)
+        Write-Output ("Bootstrapper download failed: " + $_.Exception.Message)
         exit 1
     }
     $sig = Get-AuthenticodeSignature -FilePath $btExe -ErrorAction SilentlyContinue
     if ($null -eq $sig -or $sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
-        Write-Output 'Bootstrapper 微软数字签名验证失败，已中止。'
+        Write-Output 'Bootstrapper Microsoft digital signature verification failed. Aborted.'
         exit 1
     }
-    Write-Output ("正在执行: vs_BuildTools.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
+    Write-Output ("Running: vs_BuildTools.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
     $exitCode = Invoke-SetupProcess -FilePath $btExe -Arguments $argsList
 }
 
-Write-Output ("安装器返回码: {0}，正在校验依赖文件…" -f $exitCode)
+Write-Output ("Installer exit code: {0}. Verifying dependencies..." -f $exitCode)
 
 # Post-install verification with polling (handles self-update respawn and background child setup processes).
 $preferred = $targetInstPath
@@ -392,23 +390,23 @@ while ([string]::IsNullOrWhiteSpace($okPath) -and (Get-Date) -lt $deadline) {
 
 if (-not [string]::IsNullOrWhiteSpace($okPath)) {
     Write-Output ''
-    Write-Output "构建依赖已就绪：$okPath"
-    Write-Output '构建命令: pwsh -File .\scripts\build.ps1 -Configuration Release'
+    Write-Output "Build dependencies are ready: $okPath"
+    Write-Output 'Build command: pwsh -File .\scripts\build.ps1 -Configuration Release'
     exit 0
 }
 
 Write-Output ''
-Write-Output ("安装未完成（返回码 {0}），依赖自检未通过。" -f $exitCode)
+Write-Output ("Installation did not complete (exit code {0}); dependency check still fails." -f $exitCode)
 if ($mode -eq 'modify') {
     $afterDeps = Test-InstanceDependencies -InstPath $targetInstPath -WindowsKitsRoot $resolvedWindowsKitsRoot
-    Write-Output '仍缺失：'
+    Write-Output 'Still missing:'
     foreach ($d in $afterDeps) {
-        if (-not $d.Satisfied) { Write-Output ("  - {0}（{1}）" -f $d.Label, $d.MissingDetail) }
+        if (-not $d.Satisfied) { Write-Output ("  - {0} ({1})" -f $d.Label, $d.MissingDetail) }
     }
 }
 $recentLogs = @(Get-ChildItem -Path (Join-Path $env:TEMP 'dd_*.log') -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 5)
 if ($recentLogs.Count -gt 0) {
-    Write-Output '近期安装日志：'
+    Write-Output 'Recent installer logs:'
     foreach ($lf in $recentLogs) { Write-Output ("  - " + $lf.FullName) }
 }
 exit 1

@@ -1,48 +1,49 @@
 ﻿<#
 .SYNOPSIS
-构建 BNet-Patcher（Ninja + 微软官方 MSBuild C++ XAML targets），默认构建后运行 CTest。
+Builds BNet-Patcher (Ninja + Microsoft official MSBuild C++ XAML targets) and runs CTest by default.
 
 .DESCRIPTION
-构建前先执行与 install-build-deps.ps1 完全共享的编译依赖检查（来自 scripts/build-deps-common.ps1）：
-  1. MSVC x64 C++ 编译工具（vcvars64.bat / cl.exe / link.exe）
-  2. CMake 与 Ninja
-  3. 完整 Windows 10/11 SDK（头文件、x64 库、UAP 元数据、References）
+Checks build dependencies using the same logic as install-build-deps.ps1 (scripts/build-deps-common.ps1)
+before importing vcvars or running CMake/MSBuild:
+  1. MSVC x64 C++ toolchain (vcvars64.bat / cl.exe / link.exe)
+  2. CMake and Ninja
+  3. Complete Windows 10/11 SDK (headers, x64 libraries, UAP metadata, References)
   4. MSBuild.exe
   5. NuGet restore targets
-  6. 微软官方 C++ XAML targets（WindowsXaml targets 与 UWP Windows Store x64 平台 props）
-只要有任一 VS / Build Tools 实例全部满足即选用该实例继续构建；若没有任何实例全部满足，则列出缺失明细，
-提醒用户先运行 scripts/install-build-deps.ps1，并以非零状态终止（抛异常，不调用 exit 关闭交互会话）。
-脚本不会自动安装依赖、不会修改用户的 VS 安装、不会下载语言包，也不会回退自写 XAML targets。
-固定输出目录：CMake Ninja 主构建目录为 build/，干净便携可运行/发布目录为 build/app/（仅此一处），
-原生测试程序在 build/bin/、静态库在 build/lib/、测试隔离输出在 build/test-output/；不再使用 build/native/ 或向构建根目录复制 EXE/DLL。
-若 build/ 中已有非 Ninja 生成器的 CMakeCache.txt，脚本会在配置前报错提醒清理，不混用生成器缓存。
-默认平台为 pwsh（PowerShell 7+），同时兼容 Windows PowerShell 5.1（powershell.exe）。
+  6. Microsoft official C++ XAML targets (WindowsXaml targets and UWP Windows Store x64 platform props)
+Uses the first VS / Build Tools instance satisfying every dependency. If none qualifies, lists only the
+missing items, points to scripts/install-build-deps.ps1 and fails via throw (never exit).
+Never installs dependencies or modifies the user's Visual Studio installation.
+Fixed output directories: build/ (Ninja build), build/app/ (clean portable staging), build/bin/ and build/lib/
+(native tests and static libraries), build/test-output/ (isolated test output).
+Default host is pwsh (PowerShell 7+); Windows PowerShell 5.1 is also supported.
+All script output is English-only.
 
 .PARAMETER Configuration
-构建配置：Release（默认）或 Debug。
+Build configuration: Release (default) or Debug.
 
 .PARAMETER SkipTests
-跳过构建后的 CTest 测试。
+Skip running CTest after building.
 
 .PARAMETER VsInstallationPath
-可选：优先使用的 VS / Build Tools 实例目录（若该实例依赖不全，仍会尝试其它已安装实例；全部不满足则报错提醒安装缺失依赖）。
+Optional preferred VS / Build Tools instance directory.
 
 .PARAMETER InstallerDirectory
-可选：指定 Visual Studio Installer 所在目录（默认自动使用 C:\Program Files (x86)\Microsoft Visual Studio\Installer）。
+Optional Visual Studio Installer directory (defaults to C:\Program Files (x86)\Microsoft Visual Studio\Installer).
 
 .PARAMETER PackagesMetadataDirectory
-可选：指定 Visual Studio 实例元数据目录（默认 %ProgramData%\Microsoft\VisualStudio\Packages）。
+Optional VS package metadata directory (defaults to %ProgramData%\Microsoft\VisualStudio\Packages).
 
 .PARAMETER WindowsKitsRoot
-可选：指定 Windows Kits 10 根目录（默认 %ProgramFiles(x86)%\Windows Kits\10）。
+Optional Windows Kits 10 root (defaults to %ProgramFiles(x86)%\Windows Kits\10).
 
 .EXAMPLE
 pwsh -File .\scripts\build.ps1 -Configuration Release
-在默认平台 pwsh 中先检查依赖，再执行 Release 构建与测试。
+Checks dependencies and runs a Release build with tests in pwsh.
 
 .EXAMPLE
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\build.ps1 -SkipTests
-在 Windows PowerShell 5.1 中先检查依赖，再构建并跳过测试。
+Checks dependencies and builds in Windows PowerShell 5.1 without tests.
 #>
 param(
     [ValidateSet('Debug', 'Release')]
@@ -82,7 +83,7 @@ $satisfyingPath = Find-SatisfyingInstancePath -Instances $instances -PreferredPa
 
 if ([string]::IsNullOrWhiteSpace($satisfyingPath)) {
     $lines = New-Object 'System.Collections.Generic.List[string]'
-    $lines.Add('构建依赖检查未通过。')
+    $lines.Add('Build dependency check failed.')
 
     $reportInst = $preferredPath
     $reportDeps = $null
@@ -97,26 +98,26 @@ if ([string]::IsNullOrWhiteSpace($satisfyingPath)) {
     }
 
     if ($null -ne $reportDeps) {
-        $lines.Add("实例 $reportInst 缺失依赖：")
+        $lines.Add("Missing dependencies on instance ${reportInst}:")
         foreach ($d in $reportDeps) {
             if ($d.Satisfied) { continue }
-            $lines.Add(("  - {0}：{1}" -f $d.Label, $d.MissingDetail))
+            $lines.Add(("  - {0}: {1}" -f $d.Label, $d.MissingDetail))
         }
     } else {
-        $lines.Add('未找到 Visual Studio 实例。')
+        $lines.Add('No Visual Studio instances found.')
     }
 
     $lines.Add('')
-    $lines.Add('安装缺失依赖（pwsh，加 -Yes 免确认；加 -DryRun 仅预览）：')
+    $lines.Add('Install missing dependencies (add -Yes to skip confirmation, or -DryRun to preview):')
     $lines.Add('  pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1')
-    $lines.Add('Windows PowerShell 5.1：')
+    $lines.Add('Or with Windows PowerShell 5.1:')
     $lines.Add('  powershell.exe -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1')
 
     Write-Output ($lines.ToArray() -join [Environment]::NewLine)
-    throw '缺少构建依赖，请先运行 scripts/install-build-deps.ps1。'
+    throw 'Missing build dependencies. Run scripts/install-build-deps.ps1 first.'
 }
 
-Write-Output "构建依赖检查通过：$satisfyingPath"
+Write-Output "Build dependency check passed: $satisfyingPath"
 
 # ---------------- Build ----------------
 
@@ -165,7 +166,7 @@ if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
     $generatorMatch = [regex]::Match($cacheContent, '(?m)^CMAKE_GENERATOR:INTERNAL=([^\r\n]+)')
     if ($generatorMatch.Success -and $generatorMatch.Groups[1].Value.Trim() -ne 'Ninja') {
         $foundGenerator = $generatorMatch.Groups[1].Value.Trim()
-        throw "$build 的 CMake 缓存生成器为 $foundGenerator（非 Ninja），请清空 $build 目录后重试。"
+        throw "CMake cache in $build uses generator '$foundGenerator' (expected Ninja). Clean the $build directory and retry."
     }
 }
 & $cmake -S $root -B $build -G Ninja `

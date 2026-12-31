@@ -46,7 +46,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\install-build-deps.ps1
 
 **构建前自动检查依赖**：`build.ps1` 在编译前会调用与 `install-build-deps.ps1` 共享的检测逻辑（`scripts/build-deps-common.ps1`）复查全部编译依赖。缺少依赖时会列出缺失明细并提醒你先运行 `install-build-deps.ps1`，然后直接终止构建——**不会自动安装组件或修改你的 VS 安装**。
 
-依赖齐全后执行构建（在 `pwsh` 或 Windows PowerShell 5.1 会话中均可）：
+依赖齐全后执行构建（在 `pwsh` 或 Windows PowerShell 5.1 会话中均可；所有 `scripts/*.ps1` 构建相关脚本输出与 CMake 消息固定使用英文，不做 i18n）：
 
 ```powershell
 # 在默认平台 pwsh 会话中执行（或在 Windows PowerShell 5.1 会话中执行同一命令）

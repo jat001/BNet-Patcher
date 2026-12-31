@@ -247,33 +247,33 @@ function Get-PackageClosure {
 function Get-DependencyDefinitions {
     return , @(
         [pscustomobject]@{
-            Key = 'msvc'; Label = 'MSVC x64 C++ 编译工具'
-            MissingDetail = '未找到 vcvars64.bat / cl.exe / link.exe'
+            Key = 'msvc'; Label = 'MSVC x64 C++ toolchain'
+            MissingDetail = 'vcvars64.bat, cl.exe or link.exe not found'
             CandidateIds = @('Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
         },
         [pscustomobject]@{
-            Key = 'cmake'; Label = 'CMake 与 Ninja'
-            MissingDetail = '未找到 CMake 或 Ninja'
+            Key = 'cmake'; Label = 'CMake and Ninja'
+            MissingDetail = 'CMake or Ninja not found'
             CandidateIds = @('Microsoft.VisualStudio.Component.VC.CMake.Project')
         },
         [pscustomobject]@{
-            Key = 'winsdk'; Label = 'Windows SDK（含 UAP 元数据）'
-            MissingDetail = '缺少 SDK 头文件、x64 库或 UAP 元数据'
+            Key = 'winsdk'; Label = 'Windows SDK (with UAP metadata)'
+            MissingDetail = 'SDK headers, x64 libraries or UAP metadata missing'
             CandidateIds = @('Microsoft.VisualStudio.Component.Windows11SDK.28000')
         },
         [pscustomobject]@{
             Key = 'msbuild'; Label = 'MSBuild'
-            MissingDetail = '未找到 MSBuild.exe'
+            MissingDetail = 'MSBuild.exe not found'
             CandidateIds = @('Microsoft.Component.MSBuild')
         },
         [pscustomobject]@{
             Key = 'nuget'; Label = 'NuGet targets'
-            MissingDetail = '未找到 NuGet.targets'
+            MissingDetail = 'NuGet.targets not found'
             CandidateIds = @('Microsoft.VisualStudio.Component.NuGet.BuildTools')
         },
         [pscustomobject]@{
-            Key = 'xaml'; Label = '官方 C++ XAML targets'
-            MissingDetail = '缺少 WindowsXaml targets 或 UWP x64 props'
+            Key = 'xaml'; Label = 'Microsoft C++ XAML targets'
+            MissingDetail = 'WindowsXaml targets or UWP x64 props missing'
             CandidateIds = @('Microsoft.VisualStudio.ComponentGroup.MSIX.Packaging')
         }
     )
@@ -285,7 +285,7 @@ function Test-InstanceDependencies {
         [string]$WindowsKitsRoot
     )
 
-    if ([string]::IsNullOrWhiteSpace($InstPath)) { throw 'Test-InstanceDependencies 的 InstPath 必须是非空实例目录路径。' }
+    if ([string]::IsNullOrWhiteSpace($InstPath)) { throw 'Test-InstanceDependencies requires a non-empty InstPath directory.' }
 
     # 1. MSVC x64 toolchain (vcvars64.bat, cl.exe, link.exe)
     $hasVcvars = Test-Path -LiteralPath (Join-Path $InstPath 'VC\Auxiliary\Build\vcvars64.bat') -PathType Leaf
@@ -347,7 +347,7 @@ function Test-InstanceDependencies {
         if ($xamlTargets.Count -eq 0) { $missingParts.Add('WindowsXaml targets') }
         if ($uwpDefaultProps.Count -eq 0) { $missingParts.Add('UWP Default.props') }
         if ($uwpX64Props.Count -eq 0) { $missingParts.Add('UWP x64 Platform.props') }
-        $xamlMissingDetail = '缺少 ' + ($missingParts -join '、')
+        $xamlMissingDetail = 'Missing: ' + ($missingParts -join ', ')
     }
 
     $satMap = @{
