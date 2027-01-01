@@ -455,11 +455,45 @@ function ConvertTo-NativeArgString {
     return ($parts -join ' ')
 }
 
+function Test-IsProcessElevated {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($null -eq $identity) { return $false }
+    $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+    return [bool]$principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Invoke-SetupProcess {
-    param([string]$FilePath, [string[]]$Arguments)
+    param(
+        [string]$FilePath,
+        [string[]]$Arguments,
+        [switch]$Elevate
+    )
+    $argLine = ConvertTo-NativeArgString -Arguments $Arguments
+
+    if ($Elevate -and -not (Test-IsProcessElevated)) {
+        # Write straight to console stdout so status lines never mix into the returned exit code.
+        [Console]::WriteLine('Requesting administrator privileges (UAC) to run the installer...')
+        $psiElev = New-Object System.Diagnostics.ProcessStartInfo
+        $psiElev.FileName = $FilePath
+        $psiElev.Arguments = $argLine
+        $psiElev.UseShellExecute = $true
+        $psiElev.Verb = 'runas'
+        $pe = New-Object System.Diagnostics.Process
+        $pe.StartInfo = $psiElev
+        try {
+            [void]$pe.Start()
+        } catch [System.ComponentModel.Win32Exception] {
+            # ERROR_CANCELLED (1223): user cancelled/denied UAC, or elevation is otherwise unavailable.
+            [Console]::WriteLine("Could not start installer with administrator privileges (UAC cancelled or denied): " + $_.Exception.Message)
+            return 1223
+        }
+        $pe.WaitForExit()
+        return [int]$pe.ExitCode
+    }
+
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
-    $psi.Arguments = ConvertTo-NativeArgString -Arguments $Arguments
+    $psi.Arguments = $argLine
     $psi.UseShellExecute = $false
     try {
         $p = [System.Diagnostics.Process]::Start($psi)
@@ -467,7 +501,7 @@ function Invoke-SetupProcess {
         return [int]$p.ExitCode
     } catch [System.ComponentModel.Win32Exception] {
         # Fallback to ShellExecute so Windows Installer elevation (UAC) can proceed if required.
-        $p2 = Start-Process -FilePath $FilePath -ArgumentList $psi.Arguments -PassThru -Wait
+        $p2 = Start-Process -FilePath $FilePath -ArgumentList $argLine -PassThru -Wait
         return [int]$p2.ExitCode
     }
 }

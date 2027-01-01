@@ -15,6 +15,8 @@ Rules:
   5. Never modifies the user's VS installation without confirmation or force-kills installer processes.
   6. Default host is pwsh (PowerShell 7+); Windows PowerShell 5.1 is also supported.
   7. Shares checks and closure logic with build.ps1 via scripts/build-deps-common.ps1.
+  8. Automatic UAC elevation: only the installer process is elevated (via runas) when the current
+     process is not already elevated. Checks, -DryRun and cancelling never request UAC.
 All script output is English-only.
 
 .PARAMETER Yes
@@ -319,12 +321,12 @@ $argsList = $plannedArgs
 if ($mode -eq 'modify') {
     Write-Output ''
     Write-Output ("Running: setup.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
-    $exitCode = Invoke-SetupProcess -FilePath $setupExe -Arguments $argsList
+    $exitCode = Invoke-SetupProcess -FilePath $setupExe -Arguments $argsList -Elevate
 } elseif ($hasInstaller) {
     # Existing VS Installer, no instances: install Build Tools with official default path (no --installPath).
     Write-Output ''
     Write-Output ("Running: setup.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
-    $exitCode = Invoke-SetupProcess -FilePath $setupExe -Arguments $argsList
+    $exitCode = Invoke-SetupProcess -FilePath $setupExe -Arguments $argsList -Elevate
 } else {
     # Bare machine without VS Installer: download official Build Tools bootstrapper (default path, --wait supported by bootstrapper).
     $btUrl = 'https://aka.ms/vs/18/stable/vs_BuildTools.exe'
@@ -345,7 +347,13 @@ if ($mode -eq 'modify') {
         exit 1
     }
     Write-Output ("Running: vs_BuildTools.exe " + (ConvertTo-NativeArgString -Arguments $argsList))
-    $exitCode = Invoke-SetupProcess -FilePath $btExe -Arguments $argsList
+    $exitCode = Invoke-SetupProcess -FilePath $btExe -Arguments $argsList -Elevate
+}
+
+if ($exitCode -eq 1223) {
+    Write-Output ''
+    Write-Output 'Installation aborted: administrator elevation (UAC) was cancelled or denied. The installer did not run.'
+    exit 1
 }
 
 Write-Output ("Installer exit code: {0}. Verifying dependencies..." -f $exitCode)
